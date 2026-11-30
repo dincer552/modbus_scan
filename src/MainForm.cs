@@ -101,13 +101,9 @@ namespace ModbusScan
         private readonly List<ScanSegment> _scanSegments = new List<ScanSegment>();
         private volatile bool _scanStopRequested;
 
-        // EBM fan adresleme
-        private GroupBox gbEbm;
+        // Tarama cihazina baglan
         private Button btnScanToggle;
-        private Button btnEbmEnter, btnEbmBack, btnEbmStart25, btnEbmSaveAddr;
-        private Button btnEbmSicaklikOku, btnScanConnectToFound;
-        private TextBox txtEbmStatus, txtEbmFoundAddr;
-        private Label lblEbmAddr, lblEbmSicaklikDeger, lblEbmSicaklik, lblEbmRpm;
+        private Button btnScanConnectToFound;
 
         // Ayar kalıcılığı
         private static string SettingsPath()
@@ -518,14 +514,8 @@ namespace ModbusScan
             btnScanToggle.SetBounds(8, 196, 90, 23);
             btnScanToggle.Click += OnScanToggle;
 
-            btnEbmEnter = new Button();
-            btnEbmEnter.Text = "EBM Adresleme";
-            btnEbmEnter.SetBounds(104, 196, 110, 23);
-            btnEbmEnter.Click += OnEbmEnter;
-
             BuildAppMenu();
             BuildScanUi();
-            BuildEbmUi();
 
             txtLog = new TextBox();
             txtLog.SetBounds(8, 502, 484, 90);
@@ -547,9 +537,7 @@ namespace ModbusScan
             Controls.Add(gbConnection);
             Controls.Add(gbRead);
             Controls.Add(btnScanToggle);
-            Controls.Add(btnEbmEnter);
             Controls.Add(gbScan);
-            Controls.Add(gbEbm);
             Controls.Add(lblUpdate);
             Controls.Add(btnCheckUpdate);
             Controls.Add(btnUpdate);
@@ -811,84 +799,12 @@ namespace ModbusScan
             OnConnect(sender, e);
         }
 
-        /// <summary>EBM-papst fan adresleme paneli: %25 start teyidi + adres kaydı (RTU, D100/D001/D101/D00C).</summary>
-        private void BuildEbmUi()
-        {
-            gbEbm = new GroupBox();
-            gbEbm.Text = "EBM Fan Adresleme";
-            gbEbm.SetBounds(8, 224, 484, 172);
-            gbEbm.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            gbEbm.Visible = false;
-
-            lblEbmAddr = MakeLabel("Adres (1..247)", 10, 24);
-            gbEbm.Controls.Add(lblEbmAddr);
-
-            txtEbmFoundAddr = MakeTextBox("1", 96, 20, 44);
-            gbEbm.Controls.Add(txtEbmFoundAddr);
-
-            btnEbmStart25 = new Button();
-            btnEbmStart25.Text = "%25 Start";
-            btnEbmStart25.SetBounds(150, 19, 90, 25);
-            btnEbmStart25.Click += OnEbmStart25;
-            gbEbm.Controls.Add(btnEbmStart25);
-
-            btnEbmSaveAddr = new Button();
-            btnEbmSaveAddr.Text = "Kaydet + Bitir";
-            btnEbmSaveAddr.SetBounds(246, 19, 110, 25);
-            btnEbmSaveAddr.BackColor = Color.FromArgb(0, 128, 0);
-            btnEbmSaveAddr.ForeColor = Color.White;
-            btnEbmSaveAddr.Click += OnEbmSaveAddr;
-            gbEbm.Controls.Add(btnEbmSaveAddr);
-
-            btnEbmBack = new Button();
-            btnEbmBack.Text = "Geri Dön";
-            btnEbmBack.SetBounds(362, 19, 110, 25);
-            btnEbmBack.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnEbmBack.Click += OnEbmBack;
-            gbEbm.Controls.Add(btnEbmBack);
-
-            // Bulunan fana baglanip D016 sicaklik ve D119 RPM bilgisini oku.
-            btnEbmSicaklikOku = new Button();
-            btnEbmSicaklikOku.Text = "Bağlan";
-            btnEbmSicaklikOku.SetBounds(10, 52, 90, 25);
-            btnEbmSicaklikOku.Click += OnEbmConnectAndRead;
-            gbEbm.Controls.Add(btnEbmSicaklikOku);
-            lblEbmSicaklik = MakeLabel("Sıcaklık=", 108, 58);
-            gbEbm.Controls.Add(lblEbmSicaklik);
-            lblEbmSicaklikDeger = MakeLabel("-", 174, 58);
-            gbEbm.Controls.Add(lblEbmSicaklikDeger);
-            lblEbmRpm = MakeLabel("RPM (D119) = -", 250, 58);
-            gbEbm.Controls.Add(lblEbmRpm);
-
-            txtEbmStatus = new TextBox();
-            txtEbmStatus.SetBounds(10, 86, 462, 52);
-            txtEbmStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            txtEbmStatus.Multiline = true;
-            txtEbmStatus.ReadOnly = true;
-            txtEbmStatus.ScrollBars = ScrollBars.Vertical;
-            txtEbmStatus.BackColor = Color.White;
-            txtEbmStatus.Font = new Font("Consolas", 8.25f);
-            gbEbm.Controls.Add(txtEbmStatus);
-        }
-
-        private void EbmStatus(string msg)
-        {
-            txtEbmStatus.AppendText(msg + Environment.NewLine);
-        }
-
-        private int EbmTimeoutMs()
-        {
-            int t;
-            if (!int.TryParse(txtTimeout.Text.Trim(), out t) || t < 100) t = 2000;
-            return t;
-        }
-
+        /// <summary>Tarama paneli ac/kapa.</summary>
         private void OnScanToggle(object sender, EventArgs e)
         {
             gbScan.Visible = !gbScan.Visible;
             if (gbScan.Visible)
             {
-                gbEbm.Visible = false;
                 UpdateScanSerialInfo();
                 UpdateScanPanelSize();
             }
@@ -906,12 +822,11 @@ namespace ModbusScan
             gbScan.Height = Math.Max(gridH + 26 + 28, 160) + extra;
         }
 
-        /// <summary>Tarama/EBM paneli açıkken güncelleme şeridini ve tabloyu aşağı kaydırır; çakışmayı önler.</summary>
+        /// <summary>Tarama paneli açıkken güncelleme şeridini ve tabloyu aşağı kaydırır; çakışmayı önler.</summary>
         private void RelayoutPanels()
         {
             int off = 0;
-            if (gbEbm != null && gbEbm.Visible) off = gbEbm.Height + 4;
-            else if (gbScan != null && gbScan.Visible) off = gbScan.Height + 4;
+            if (gbScan != null && gbScan.Visible) off = gbScan.Height + 4;
 
             lblUpdate.Top = 229 + off;
             btnCheckUpdate.Top = 224 + off;
@@ -927,239 +842,6 @@ namespace ModbusScan
                 MinimumSize = new Size(MinimumSize.Width, minH);
                 if (ClientSize.Height < minH) ClientSize = new Size(ClientSize.Width, minH);
             }
-        }
-
-        private void OnEbmEnter(object sender, EventArgs e)
-        {
-            if (Client == null || !Client.IsConnected)
-            {
-                Log("EBM adresleme için önce cihaza bağlanın.");
-                return;
-            }
-            if (!SelectedIsRtu())
-                Log("Not: EBM fanlar RS485 (RTU) üzerinden adreslenir; TCP modunda devam ediliyor.");
-
-            gbScan.Visible = false;
-            gbEbm.Visible = true;
-            RelayoutPanels();
-            txtEbmStatus.Clear();
-
-            int timeoutMs = EbmTimeoutMs();
-            try
-            {
-                RegisterRead r = Client.ReadTolerant(3, 256, 1, timeoutMs);
-                if (r != null && r.Quantity >= 1 && !r.Failed(0))
-                {
-                    int cur = (r.Data[0] << 8) | r.Data[1];
-                    txtEbmFoundAddr.Text = cur.ToString();
-                    EbmStatus("Mevcut fan adresi (D100): " + cur);
-                }
-                else
-                {
-                    EbmStatus("Mevcut adres okunamadı (D100). Yeni adresi elle girin.");
-                }
-            }
-            catch (Exception ex)
-            {
-                EbmStatus("Adres okuma hatası: " + ex.Message);
-            }
-            EbmStatus("Akış: yeni adresi gir → %25 Start ile fanı döndürüp gözle teyit et → Kaydet + Bitir.");
-        }
-
-        private void EbmWriteReg(int address, int value, int timeoutMs)
-        {
-            Client.WriteSingleRegister(address, value, timeoutMs);
-        }
-
-        private void OnEbmStart25(object sender, EventArgs e)
-        {
-            if (Client == null || !Client.IsConnected) { EbmStatus("Bağlantı yok."); return; }
-            int timeoutMs = EbmTimeoutMs();
-            try
-            {
-                EbmWriteReg(257, 1, timeoutMs);      // D101: setpoint kaynağı = RS485 (Modbus kontrol)
-                EbmStatus("D101=1 (RS485) yazıldı.");
-                EbmWriteReg(15, 1, timeoutMs);       // D00F: Enable / Disable = enable (1), yoksa fan dönmez
-                EbmStatus("D00F=1 (Enable) yazıldı.");
-                EbmWriteReg(1, 16000, timeoutMs);    // D001: 16000/64000 = %25 (4 LSB yoksayılır)
-                EbmStatus("D001=16000 (%25 start) yazıldı. Fan dönmeye başlamalı.");
-                EbmStatus("Gözle kontrol edin: dönüyorsa adresi girip Kaydet + Bitir'e basın.");
-                try
-                {
-                    RegisterRead r = Client.ReadTolerant(3, 8, 1, timeoutMs);
-                    if (r != null && r.Quantity >= 1 && !r.Failed(0))
-                        EbmStatus("Anlık hız (D008): " + ((r.Data[0] << 8) | r.Data[1]) + " rpm");
-                }
-                catch (Exception) { }
-            }
-            catch (Exception ex)
-            {
-                EbmStatus("Start hatası: " + ex.Message);
-            }
-        }
-
-        private void OnEbmSaveAddr(object sender, EventArgs e)
-        {
-            if (Client == null || !Client.IsConnected) { EbmStatus("Bağlantı yok."); return; }
-            int addr;
-            if (!int.TryParse(txtEbmFoundAddr.Text.Trim(), out addr) || addr < 1 || addr > 247)
-            {
-                EbmStatus("Geçersiz adres: 1..247 arası olmalı.");
-                return;
-            }
-            int timeoutMs = EbmTimeoutMs();
-            try
-            {
-                EbmWriteReg(256, addr, timeoutMs);   // D100: fan adresi
-                EbmWriteReg(12, 0, timeoutMs);       // D00C: adresleme kapalı (adres D100'e işlenir)
-                EbmWriteReg(257, 1, timeoutMs);      // D101: kaynak RS485
-                EbmWriteReg(1, 0, timeoutMs);        // D001: fan durdur
-
-                RegisterRead r = Client.ReadTolerant(3, 256, 1, timeoutMs);
-                if (r != null && r.Quantity >= 1 && !r.Failed(0))
-                {
-                    int back = (r.Data[0] << 8) | r.Data[1];
-                    if (back != addr)
-                    {
-                        EbmStatus("Doğrulama başarısız: D100=" + back + ", beklenen " + addr + ". Kaydedilmedi.");
-                        return;
-                    }
-                }
-
-                StoreDefinition(3, 256, "EBM fan adresi (D100)");
-                StoreDefinition(3, 1, "EBM setpoint (D001) 0..64000, %25=16000 (D00F Enable=1 gerekli)");
-                StoreDefinition(3, 257, "EBM setpoint kaynağı (D101) 1=RS485");
-                StoreDefinition(3, 15, "EBM enable/disable (D00F) 0=durdur, 1=çalıştır");
-                StoreDefinition(3, 12, "EBM adresleme aç/kapa (D00C)");
-                StoreDefinition(3, 8, "EBM anlık hız (D008) rpm");
-                SaveDefinitions();
-
-                EbmStatus("Kaydedildi: fan adresi " + addr + ". Fan durduruldu (D001=0), tanımlar kaydedildi.");
-                Log("EBM fan adresleme tamamlandı: adres " + addr);
-                gbEbm.Visible = false;
-                RelayoutPanels();
-            }
-            catch (Exception ex)
-            {
-                EbmStatus("Kaydetme hatası: " + ex.Message);
-            }
-        }
-
-        private void OnEbmConnectAndRead(object sender, EventArgs e)
-        {
-            if (scanResultGrid == null || scanResultGrid.CurrentCell == null)
-            {
-                EbmStatus("Önce Tarama yapıp bulunan fan satırını seçin.");
-                return;
-            }
-
-            int row = scanResultGrid.CurrentCell.RowIndex;
-            if (row < 0 || row >= scanResultGrid.Rows.Count)
-            {
-                EbmStatus("Seçili fan bulunamadı.");
-                return;
-            }
-
-            object device = scanResultGrid.Rows[row].Cells["rDevice"].Value;
-            int unit;
-            string deviceText = device == null ? "" : device.ToString();
-            if (!deviceText.StartsWith("ID ") ||
-                !int.TryParse(deviceText.Substring(3), out unit) || unit < 1 || unit > 247)
-            {
-                EbmStatus("Seçili satır bir fan cihazı değil. 'ID n' yazan cihaz satırını seçin.");
-                return;
-            }
-
-            try
-            {
-                txtUnit.Text = unit.ToString();
-                if (Client == null || !Client.IsConnected)
-                    OnConnect(sender, e);
-                else
-                    Client.UnitId = (byte)unit;
-
-                if (Client == null || !Client.IsConnected)
-                {
-                    EbmStatus("Fan bağlantısı kurulamadı (ID " + unit + ").");
-                    return;
-                }
-
-                EbmStatus("Fan bağlantısı kuruldu: ID " + unit + ". D016, D010 ve maksimum RPM adresi 53530 okunuyor...");
-                int timeoutMs = EbmTimeoutMs();
-                // EBM D-noktaları onaltılık: D016=0x16=22, D010=0x10=16, D119=0x119=281
-                RegisterRead temp = Client.ReadTolerant(3, 22, 1, timeoutMs);  // D016 (0x16=22)
-                RegisterRead actualSpeed = Client.ReadTolerant(3, 16, 1, timeoutMs); // D010 (0x10=16)
-                RegisterRead maxSpeed = Client.ReadTolerant(3, 53530, 1, timeoutMs); // Maksimum RPM: taramada dogrulanan adres
-
-                if (temp != null && temp.Quantity >= 1 && !temp.Failed(0))
-                {
-                    int value = (temp.Data[0] << 8) | temp.Data[1];
-                    lblEbmSicaklikDeger.Text = value.ToString();
-                    EbmStatus("Sıcaklık=" + value + " (D016)");
-                }
-                else
-                {
-                    lblEbmSicaklikDeger.Text = "-";
-                    EbmStatus("Sıcaklık okunamadı (D016).");
-                }
-
-                if (actualSpeed != null && actualSpeed.Quantity >= 1 && !actualSpeed.Failed(0) &&
-                    maxSpeed != null && maxSpeed.Quantity >= 1 && !maxSpeed.Failed(0))
-                {
-                    int actual = (actualSpeed.Data[0] << 8) | actualSpeed.Data[1];
-                    int maximum = (maxSpeed.Data[0] << 8) | maxSpeed.Data[1];
-                    int rpmValue = (int)Math.Round((double)actual * maximum / 64000.0);
-                    lblEbmRpm.Text = "RPM = " + rpmValue + " (Max 53530: " + maximum + ")";
-                    EbmStatus("RPM=" + rpmValue + " — D010=" + actual + ", 53530 maksimum hız=" + maximum);
-                }
-                else
-                {
-                    lblEbmRpm.Text = "RPM = -";
-                    EbmStatus("RPM hesaplanamadı: D010 veya D119 okunamadı.");
-                }
-            }
-            catch (Exception ex)
-            {
-                EbmStatus("Fan bağlantı/okuma hatası: " + ex.Message);
-            }
-        }
-
-        private void OnEbmSicaklikOku(object sender, EventArgs e)
-        {
-            if (Client == null || !Client.IsConnected) { EbmStatus("Bağlantı yok."); return; }
-            int timeoutMs = EbmTimeoutMs();
-            try
-            {
-                RegisterRead r = Client.ReadTolerant(3, 22, 1, timeoutMs); // D016 (0x16=22)
-                if (r != null && r.Quantity >= 1 && !r.Failed(0))
-                {
-                    int value = (r.Data[0] << 8) | r.Data[1];
-                    lblEbmSicaklikDeger.Text = value.ToString();
-                    EbmStatus("D016 motor sıcaklığı: " + value);
-                }
-                else
-                {
-                    lblEbmSicaklikDeger.Text = "-";
-                    EbmStatus("D016 okunamadı.");
-                }
-            }
-            catch (Exception ex)
-            {
-                lblEbmSicaklikDeger.Text = "-";
-                EbmStatus("Sıcaklık hatası: " + ex.Message);
-            }
-        }
-
-        private void OnEbmBack(object sender, EventArgs e)
-        {
-            if (Client != null && Client.IsConnected)
-            {
-                try { Client.WriteSingleRegister(1, 0, EbmTimeoutMs()); }
-                catch (Exception) { }
-            }
-            gbEbm.Visible = false;
-            RelayoutPanels();
-            Log("EBM adresleme modundan çıkıldı.");
         }
 
         private void ScanGrid_CellValueNeeded(object sender, DataGridViewCellValueEventArgs e)
@@ -2027,20 +1709,6 @@ namespace ModbusScan
                 UpdateConnectionState(true);
                 SaveSettings();
 
-                // Baglantidan sonra EBM sifrelerini sirali olarak gonder (D001/D002/D003).
-                try
-                {
-                    EbmWriteReg(1, 25968, timeoutMs);   // D001
-                    Log("EBM sifre D001=25968 gonderildi.");
-                    EbmWriteReg(2, 19744, timeoutMs);   // D002
-                    Log("EBM sifre D002=19744 gonderildi.");
-                    EbmWriteReg(3, 17731, timeoutMs);   // D003
-                    Log("EBM sifre D003=17731 gonderildi.");
-                }
-                catch (Exception ex)
-                {
-                    Log("EBM sifre hatasi: " + ex.Message);
-                }
             }
             catch (Exception ex)
             {
