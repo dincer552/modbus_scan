@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Yayin surumu (v yazmadan, ornek: 0.29.0)'
+        description: 'Yayin surumu (v yazmadan, ornek: 0.30.0)'
         required: true
-        default: '0.29.0'
+        default: '0.30.0'
         type: string
 
 permissions:
@@ -28,25 +28,21 @@ jobs:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
     steps:
-      - name: Kaynak kodu tam gecmis ile al (etiket ve surum icin)
+      - name: Kaynak kodu tam gecmis ile al
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Son etiketi bul ve sonraki surumu hesapla (ana dala push geldiginde)
+      - name: Surum surumunu build.bat'tan al (ana dala push geldiginde)
         if: github.event_name == 'push' && github.ref_type == 'branch'
         shell: pwsh
         run: |
-          $latest = git describe --tags --abbrev=0 2>$null
-          if (-not $latest) { $latest = "v0.0.0" }
-          Write-Host "Son etiket: $latest"
-          $parts = $latest -replace '^v','' -split '\.'
-          $major = [int]$parts[0]
-          $minor = [int]$parts[1]
-          $patch = [int]$parts[2] + 1
-          $newTag = "v$major.$minor.$patch"
-          Write-Host "Yeni etiket: $newTag"
-          echo "RELEASE_TAG=$newTag" >> $env:GITHUB_ENV
+          $line = Select-String -Path build.bat -Pattern '^set VERSION='
+          if (-not $line) { throw "build.bat'ta 'set VERSION=' bulunamadi." }
+          $version = $line.Line -replace '^set VERSION=','' -replace '"','' -trim
+          $tag = "v$version"
+          Write-Host "build.bat'tan surum: $tag"
+          echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
 
       - name: Etiket olustur (ana dala push geldiginde)
         if: github.event_name == 'push' && github.ref_type == 'branch'
