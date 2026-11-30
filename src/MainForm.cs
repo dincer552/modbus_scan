@@ -41,12 +41,10 @@ namespace ModbusScan
         private ContextMenuStrip _appMenu;
         private Icon _appIcon;
 
-        // Tarama planı
+        // Tarama (cihaz keşfi)
         private GroupBox gbScan;
-        private DataGridView scanGrid;
-        private Button btnScanAdd, btnScanRemove, btnScanRun, btnScanStop;
+        private Button btnScanRun, btnScanStop;
         private DataGridView scanResultGrid;
-        private Button btnScanBack;
         private Panel scanOptions;
         private TextBox txtScanUnitStart, txtScanUnitEnd, txtScanTimeout;
         private Panel scanSerial;
@@ -62,48 +60,10 @@ namespace ModbusScan
             public StopBits Stop;
             public string Text;
         }
-        private sealed class ScanSegment
-        {
-            public bool Enabled;
-            public string Name;
-            public byte Function;     // 1,2,3,4
-            public int StartAddress;
-            public int Quantity;
-            public int DecodeIndex;   // cmbDecode index
-            public int WordOrderIndex; // cmbWordOrder index
-            public bool Show4xx;
-            public string ToLine()
-            {
-                return (Enabled ? "1" : "0") + "\t" + Name + "\t" + Function + "\t" + StartAddress + "\t" + Quantity + "\t" + DecodeIndex + "\t" + WordOrderIndex + "\t" + (Show4xx ? "1" : "0");
-            }
-            public static ScanSegment Parse(string line)
-            {
-                string[] p = line.Split('\t');
-                if (p.Length < 8) return null;
-                ScanSegment s = new ScanSegment();
-                s.Enabled = p[0] == "1";
-                s.Name = p[1];
-                byte fc; int sa, q, di, woi;
-                if (!byte.TryParse(p[2], out fc)) return null;
-                if (!int.TryParse(p[3], out sa)) return null;
-                if (!int.TryParse(p[4], out q)) return null;
-                if (!int.TryParse(p[5], out di)) return null;
-                if (!int.TryParse(p[6], out woi)) return null;
-                s.Function = fc;
-                s.StartAddress = sa;
-                s.Quantity = q;
-                s.DecodeIndex = di;
-                s.WordOrderIndex = woi;
-                s.Show4xx = p[7] == "1";
-                return s;
-            }
-        }
-        private readonly List<ScanSegment> _scanSegments = new List<ScanSegment>();
         private volatile bool _scanStopRequested;
 
         // Tarama cihazina baglan
         private Button btnScanToggle;
-        private Button btnScanConnectToFound;
 
         // Ayar kalıcılığı
         private static string SettingsPath()
@@ -250,7 +210,6 @@ namespace ModbusScan
         {
             BuildUi();
             LoadDefinitions();
-            LoadScanPlan();
             LoadSettings();
             ApplyMode();
             UpdateConnectionState(false);
@@ -591,47 +550,7 @@ namespace ModbusScan
             gbScan.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             gbScan.Visible = false;
 
-            // İçerik: sol tarafta bir DataGridView (segmentler), sağ tarafta butonlar
-            scanGrid = new DataGridView();
-            scanGrid.SetBounds(6, 18, 380, 160);
-            scanGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            scanGrid.VirtualMode = true;
-            scanGrid.AllowUserToAddRows = false;
-            scanGrid.AllowUserToDeleteRows = false;
-            scanGrid.AllowUserToResizeRows = false;
-            scanGrid.RowHeadersVisible = false;
-            scanGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            scanGrid.MultiSelect = false;
-            scanGrid.AllowUserToResizeColumns = true;
-            scanGrid.ScrollBars = ScrollBars.Vertical;
-            scanGrid.BackgroundColor = Color.White;
-            scanGrid.BorderStyle = BorderStyle.Fixed3D;
-            scanGrid.Font = new Font("Consolas", 8.25f);
-            scanGrid.Columns.Add(NewColumn("scEnabled", "✓", 28, DataGridViewAutoSizeColumnMode.None, true));
-            scanGrid.Columns.Add(NewColumn("scName", "Ad", 70, DataGridViewAutoSizeColumnMode.None, false));
-            scanGrid.Columns.Add(NewColumn("scFunc", "FC", 30, DataGridViewAutoSizeColumnMode.None, true));
-            scanGrid.Columns.Add(NewColumn("scStart", "Başlangıç", 60, DataGridViewAutoSizeColumnMode.None, true));
-            scanGrid.Columns.Add(NewColumn("scQty", "Adet", 44, DataGridViewAutoSizeColumnMode.None, true));
-            scanGrid.Columns.Add(NewColumn("scDecode", "Çözümleme", 90, DataGridViewAutoSizeColumnMode.None, true));
-            scanGrid.Columns.Add(NewColumn("scWords", "Kelime", 50, DataGridViewAutoSizeColumnMode.None, true));
-            scanGrid.Columns.Add(NewColumn("sc4xx", "4xx", 30, DataGridViewAutoSizeColumnMode.None, true));
-            scanGrid.CellValueNeeded += ScanGrid_CellValueNeeded;
-            scanGrid.CellValuePushed += ScanGrid_CellValuePushed;
-            scanGrid.CurrentCellDirtyStateChanged += ScanGrid_CurrentCellDirtyStateChanged;
-            scanGrid.CellMouseDoubleClick += ScanGrid_CellMouseDoubleClick;
-
-            btnScanAdd = new Button();
-            btnScanAdd.Text = "Ekle";
-            btnScanAdd.SetBounds(392, 18, 84, 23);
-            btnScanAdd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnScanAdd.Click += OnScanAdd;
-
-            btnScanRemove = new Button();
-            btnScanRemove.Text = "Sil";
-            btnScanRemove.SetBounds(392, 44, 84, 23);
-            btnScanRemove.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnScanRemove.Click += OnScanRemove;
-
+            // Tarama başlat/durdur butonları (sağ taraf)
             btnScanRun = new Button();
             btnScanRun.Text = "TARA";
             btnScanRun.SetBounds(392, 70, 84, 28);
@@ -648,21 +567,6 @@ namespace ModbusScan
             btnScanStop.ForeColor = Color.White;
             btnScanStop.Visible = false;
             btnScanStop.Click += OnScanStop;
-
-            btnScanBack = new Button();
-            btnScanBack.Text = "Tabloya dön";
-            btnScanBack.SetBounds(392, 102, 84, 23);
-            btnScanBack.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnScanBack.Visible = false;
-            btnScanBack.Click += OnScanBack;
-
-            btnScanConnectToFound = new Button();
-            btnScanConnectToFound.Text = "Seçili Cihaza Bağlan";
-            btnScanConnectToFound.SetBounds(392, 132, 84, 23);
-            btnScanConnectToFound.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnScanConnectToFound.Visible = false;
-            btnScanConnectToFound.Enabled = false;
-            btnScanConnectToFound.Click += OnScanConnectToFound;
 
             // Cihaz keşfi seçenekleri: taranacak ünite ID aralığı ve keşif zaman aşımı.
             scanOptions = new Panel();
@@ -727,15 +631,10 @@ namespace ModbusScan
             lblScanSerialInfo.ForeColor = Color.DimGray;
             scanSerial.Controls.Add(lblScanSerialInfo);
 
-            gbScan.Controls.Add(scanGrid);
             gbScan.Controls.Add(scanOptions);
             gbScan.Controls.Add(scanSerial);
-            gbScan.Controls.Add(btnScanAdd);
-            gbScan.Controls.Add(btnScanRemove);
             gbScan.Controls.Add(btnScanRun);
             gbScan.Controls.Add(btnScanStop);
-            gbScan.Controls.Add(btnScanBack);
-            gbScan.Controls.Add(btnScanConnectToFound);
 
             // Tarama sonuçları tablosu: normal register tablosunun yerini alır.
             scanResultGrid = new DataGridView();
@@ -765,39 +664,8 @@ namespace ModbusScan
         {
             grid.Visible = !show;
             scanResultGrid.Visible = show;
-            btnScanBack.Visible = show;
-            btnScanConnectToFound.Visible = show;
-            btnScanConnectToFound.Enabled = show && scanResultGrid.Rows.Count > 0;
         }
 
-        private void OnScanBack(object sender, EventArgs e)
-        {
-            ShowScanResults(false);
-        }
-
-        private void OnScanConnectToFound(object sender, EventArgs e)
-        {
-            if (scanResultGrid == null || !scanResultGrid.Visible || scanResultGrid.CurrentCell == null)
-            {
-                lblSummary.Text = "Seçili cihaz yok.";
-                return;
-            }
-            int row = scanResultGrid.CurrentCell.RowIndex;
-            if (row < 0 || row >= scanResultGrid.Rows.Count) return;
-            object dev = scanResultGrid.Rows[row].Cells["rDevice"].Value;
-            if (dev == null) return;
-            string text = dev.ToString();
-            // "ID n" formatından n'i al.
-            int id = -1;
-            if (text.StartsWith("ID ")) int.TryParse(text.Substring(3), out id);
-            if (id < 1 || id > 247)
-            {
-                lblSummary.Text = "Geçersiz cihaz kimliği.";
-                return;
-            }
-            txtUnit.Text = id.ToString();
-            OnConnect(sender, e);
-        }
 
         /// <summary>Tarama paneli ac/kapa.</summary>
         private void OnScanToggle(object sender, EventArgs e)
@@ -813,13 +681,8 @@ namespace ModbusScan
 
         private void UpdateScanPanelSize()
         {
-            int rows = Math.Max(1, Math.Min(_scanSegments.Count, 6));
-            int gridH = 23 + rows * 22;
-            scanGrid.Height = gridH;
-            scanOptions.Top = 18 + gridH + 4;
-            scanSerial.Top = scanOptions.Top + 24 + 2;
             int extra = scanSerial.Visible ? scanSerial.Height + 4 : 0;
-            gbScan.Height = Math.Max(gridH + 26 + 28, 160) + extra;
+            gbScan.Height = Math.Max(46, 60 + extra);
         }
 
         /// <summary>Tarama paneli açıkken güncelleme şeridini ve tabloyu aşağı kaydırır; çakışmayı önler.</summary>
@@ -844,140 +707,6 @@ namespace ModbusScan
             }
         }
 
-        private void ScanGrid_CellValueNeeded(object sender, DataGridViewCellValueEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.RowIndex >= _scanSegments.Count) return;
-            ScanSegment s = _scanSegments[e.RowIndex];
-            switch (e.ColumnIndex)
-            {
-                case 0: e.Value = s.Enabled; break;
-                case 1: e.Value = s.Name; break;
-                case 2: e.Value = FunctionName(s.Function); break;
-                case 3: e.Value = s.StartAddress; break;
-                case 4: e.Value = s.Quantity; break;
-                case 5: e.Value = DecodeName(s.DecodeIndex); break;
-                case 6: e.Value = s.WordOrderIndex >= 0 && s.WordOrderIndex < 4 ? (new string[] { "ABCD", "CDAB", "BADC", "DCBA" })[s.WordOrderIndex] : ""; break;
-                case 7: e.Value = s.Show4xx; break;
-            }
-        }
-
-        private void ScanGrid_CellValuePushed(object sender, DataGridViewCellValueEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.RowIndex >= _scanSegments.Count) return;
-            ScanSegment s = _scanSegments[e.RowIndex];
-            switch (e.ColumnIndex)
-            {
-                case 0: s.Enabled = (bool)e.Value; break;
-                case 1: s.Name = (e.Value ?? "").ToString(); break;
-                case 3:
-                    {
-                        int sa;
-                        string val3 = e.Value != null ? e.Value.ToString() : "";
-                        if (int.TryParse(val3, out sa)) s.StartAddress = sa;
-                    }
-                    break;
-                case 4:
-                    {
-                        int q;
-                        string val4 = e.Value != null ? e.Value.ToString() : "";
-                        if (int.TryParse(val4, out q)) s.Quantity = q;
-                    }
-                    break;
-                case 5:
-                    {
-                        int di;
-                        string val5 = e.Value != null ? e.Value.ToString() : "";
-                        if (int.TryParse(val5, out di) && di >= 0 && di < cmbDecode.Items.Count) s.DecodeIndex = di;
-                    }
-                    break;
-                case 6:
-                    {
-                        int woi;
-                        string val6 = e.Value != null ? e.Value.ToString() : "";
-                        if (int.TryParse(val6, out woi) && woi >= 0 && woi < 4) s.WordOrderIndex = woi;
-                    }
-                    break;
-                case 7: s.Show4xx = (bool)e.Value; break;
-            }
-            SaveScanPlan();
-        }
-
-        private void ScanGrid_CurrentCellDirtyStateChanged(object sender, EventArgs e)
-        {
-            if (scanGrid.IsCurrentCellDirty)
-                scanGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
-        }
-
-        private void ScanGrid_CellMouseDoubleClick(object sender, DataGridViewCellMouseEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.RowIndex >= _scanSegments.Count) return;
-            if (e.ColumnIndex == 2) // FC sütununa çift tık -> döndür
-            {
-                ScanSegment s = _scanSegments[e.RowIndex];
-                s.Function = NextFunction(s.Function);
-                scanGrid.InvalidateRow(e.RowIndex);
-                SaveScanPlan();
-            }
-        }
-
-        private static byte NextFunction(byte fc)
-        {
-            // 3->4->1->2->3
-            if (fc == 3) return 4;
-            if (fc == 4) return 1;
-            if (fc == 1) return 2;
-            return 3;
-        }
-
-        private static string FunctionName(byte fc)
-        {
-            switch (fc)
-            {
-                case 1: return "01";
-                case 2: return "02";
-                case 3: return "03";
-                case 4: return "04";
-                default: return fc.ToString();
-            }
-        }
-
-        private static string DecodeName(int idx)
-        {
-            string[] names = { "uint16", "int16", "Hex", "Float32", "Uint32", "Int32" };
-            if (idx >= 0 && idx < names.Length) return names[idx];
-            return "";
-        }
-
-        private void OnScanAdd(object sender, EventArgs e)
-        {
-            ScanSegment s = new ScanSegment();
-            s.Enabled = true;
-            s.Name = "Segment" + (_scanSegments.Count + 1);
-            s.Function = SelectedFunction();
-            int sa, qt;
-            s.StartAddress = int.TryParse(txtAddress.Text.Trim(), out sa) && sa >= 0 ? sa : 0;
-            s.Quantity = int.TryParse(txtQuantity.Text.Trim(), out qt) && qt >= 1 ? qt : 10;
-            s.DecodeIndex = cmbDecode.SelectedIndex;
-            s.WordOrderIndex = cmbWordOrder.SelectedIndex;
-            s.Show4xx = chkConvention.Checked;
-            _scanSegments.Add(s);
-            scanGrid.RowCount = _scanSegments.Count;
-            scanGrid.Invalidate();
-            SaveScanPlan();
-            if (gbScan.Visible) { UpdateScanPanelSize(); RelayoutPanels(); }
-        }
-
-        private void OnScanRemove(object sender, EventArgs e)
-        {
-            int idx = -1;
-            if (scanGrid.CurrentCell != null) idx = scanGrid.CurrentCell.RowIndex;
-            if (idx < 0 || idx >= _scanSegments.Count) return;
-            _scanSegments.RemoveAt(idx);
-            scanGrid.RowCount = _scanSegments.Count;
-            scanGrid.Invalidate();
-            SaveScanPlan();
-            if (gbScan.Visible) { UpdateScanPanelSize(); RelayoutPanels(); }
-        }
 
         private void OnScanRun(object sender, EventArgs e)
         {
@@ -1052,8 +781,6 @@ namespace ModbusScan
                 int found = 0;
                 int scanned = 0;
                 bool stopped = false;
-                bool presenceOnly = true;
-                for (int i = 0; i < _scanSegments.Count; i++) if (_scanSegments[i].Enabled) { presenceOnly = false; break; }
                 try
                 {
                     for (int ci = 0; ci < comboCount; ci++)
@@ -1093,74 +820,15 @@ namespace ModbusScan
                             client.UnitId = (byte)unit;
                             bool deviceSeen = false;
                             string liveBase = modeText + (comboLabel.Length > 0 ? " " + comboLabel : "") + " — ID " + unit + "/" + uEnd;
-                            if (presenceOnly) SetScanLive("Taranıyor: " + liveBase + " (var/yok: FC03/04/01/02 @0)");
+                            SetScanLive("Taranıyor: " + liveBase + " (var/yok: FC03/04/01/02 @0)");
 
-                            if (presenceOnly && ProbeAny(client, scanMs))
+                            if (ProbeAny(client, scanMs))
                             {
                                 deviceSeen = true;
                                 found++;
                                 AddScanDeviceHeader(unit, found, comboLabel);
                             }
 
-                            for (int i = 0; !presenceOnly && i < _scanSegments.Count; i++)
-                            {
-                                ScanSegment s = _scanSegments[i];
-                                if (!s.Enabled) continue;
-
-                                byte fc = s.Function;
-                                int start = s.StartAddress;
-                                int qty = s.Quantity;
-                                int decodeIdx = s.DecodeIndex;
-                                int wordIdx = s.WordOrderIndex;
-                                bool show4xx = s.Show4xx;
-
-                                SetScanLive("Taranıyor: " + liveBase + " FC" + FunctionName(fc) + " adres " + start + ".." + (start + qty - 1));
-                                if (!client.Probe(fc, start, scanMs)) continue;
-
-                                if (!deviceSeen)
-                                {
-                                    deviceSeen = true;
-                                    found++;
-                                    AddScanDeviceHeader(unit, found, comboLabel);
-                                }
-
-                                int readMs = Math.Max(scanMs, 1000);
-                                RegisterRead read = client.ReadTolerant(fc, start, qty, readMs);
-                                if (read == null) continue;
-
-                                Ui(delegate
-                                {
-                                    int row = scanResultGrid.Rows.Add();
-                                    scanResultGrid.Rows[row].Cells["rValue"].Value = "--- " + s.Name + " (FC" + FunctionName(fc) + " " + start + ".." + (start + qty - 1) + ") ---";
-                                    scanResultGrid.Rows[row].DefaultCellStyle.ForeColor = Color.DimGray;
-                                });
-
-                                for (int r = 0; r < qty; r++)
-                                {
-                                    int addr = start + r;
-                                    string errorText = null;
-                                    if (read.ItemErrors != null && r < read.ItemErrors.Length)
-                                        errorText = read.ItemErrors[r];
-                                    string valText = errorText != null
-                                        ? errorText
-                                        : ValueOf(read, r, fc == 1 || fc == 2, decodeIdx, (WordOrder)wordIdx);
-                                    string addrText = show4xx ? ModbusTcpClient.DisplayAddress(fc, addr, true).ToString() : addr.ToString();
-                                    string def = DefinitionOf(fc, addr);
-
-                                    Ui(delegate
-                                    {
-                                        int row = scanResultGrid.Rows.Add();
-                                        scanResultGrid.Rows[row].Cells["rAddress"].Value = addrText;
-                                        scanResultGrid.Rows[row].Cells["rValue"].Value = valText;
-                                        if (def.Length > 0) scanResultGrid.Rows[row].Cells["rDef"].Value = def;
-                                        if (errorText != null)
-                                        {
-                                            scanResultGrid.Rows[row].Cells["rValue"].Style.ForeColor = Color.Red;
-                                            scanResultGrid.Rows[row].Cells["rValue"].ToolTipText = errorText;
-                                        }
-                                    });
-                                }
-                            }
 
                             scanned++;
                             int scannedNow = scanned;
@@ -2175,61 +1843,7 @@ namespace ModbusScan
             }
         }
 
-        private static string ScanPlanPath()
-        {
-            // Test izolasyonu için: MODBUSSCAN_SCANPLAN ortam değişkeniyle geçici dosyaya yönlendir.
-            string over = Environment.GetEnvironmentVariable("MODBUSSCAN_SCANPLAN");
-            if (over != null && over.Trim().Length > 0) return over;
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ModbusScan");
-            return Path.Combine(dir, "scanplan.txt");
-        }
 
-        private void LoadScanPlan()
-        {
-            try
-            {
-                string path = ScanPlanPath();
-                if (!File.Exists(path)) return;
-                string[] lines = File.ReadAllLines(path, new UTF8Encoding(false));
-                _scanSegments.Clear();
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    ScanSegment s = ScanSegment.Parse(lines[i]);
-                    if (s != null) _scanSegments.Add(s);
-                }
-                if (scanGrid != null)
-                {
-                    scanGrid.RowCount = _scanSegments.Count;
-                    scanGrid.Invalidate();
-                }
-                // Eğer segment varsa tarama panelini göster
-                if (_scanSegments.Count > 0 && gbScan != null)
-                {
-                    gbScan.Visible = true;
-                    UpdateScanPanelSize();
-                }
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private void SaveScanPlan()
-        {
-            try
-            {
-                string path = ScanPlanPath();
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                List<string> lines = new List<string>();
-                foreach (ScanSegment s in _scanSegments)
-                    lines.Add(s.ToLine());
-                File.WriteAllLines(path, lines.ToArray(), new UTF8Encoding(false));
-            }
-            catch (Exception ex)
-            {
-                Log("Tarama planı kaydedilemedi: " + ex.Message);
-            }
-        }
 
         private RegisterRead _lastRead;
 
