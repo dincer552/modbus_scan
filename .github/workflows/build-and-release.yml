@@ -20,22 +20,49 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    if: github.event_name != 'push' || github.ref_type == 'tag' || contains(github.event.head_commit.message, '[release v0.29.0]')
+    if: >
+      github.event_name == 'tag' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref_type == 'branch')
     env:
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || (github.ref_type == 'branch' && 'v0.29.0' || github.ref_name) }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
     steps:
-      - name: Push ile gelen v0.29.0 etiketini olustur
+      - name: Son etiketi bul ve sonraki surumu hesapla (push ile main'e gelirse)
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        shell: pwsh
+        run: |
+          $latest = git describe --tags --abbrev=0 2>$null
+          if (-not $latest) { $latest = "v0.0.0" }
+          Write-Host "Son etiket: $latest"
+          $parts = $latest -replace '^v','' -split '\.'
+          $major = [int]$parts[0]
+          $minor = [int]$parts[1]
+          $patch = [int]$parts[2] + 1
+          $newTag = "v$major.$minor.$patch"
+          Write-Host "Yeni etiket: $newTag"
+          echo "RELEASE_TAG=$newTag" >> $env:GITHUB_ENV
+
+      - name: Etiket olustur (ana dala push geldiginde)
         if: github.event_name == 'push' && github.ref_type == 'branch'
         uses: actions/github-script@v7
         with:
           script: |
-            const tag = 'v0.29.0';
+            const tag = process.env.RELEASE_TAG;
             try {
-              await github.rest.git.createRef({ owner: context.repo.owner, repo: context.repo.repo, ref: `refs/tags/${tag}`, sha: context.sha });
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `refs/tags/${tag}`,
+                sha: context.sha
+              });
+              console.log("Etiket olusturuldu: " + tag);
             } catch (error) {
-              if (error.status === 422) throw new Error(`${tag} etiketi zaten mevcut.`);
-              throw error;
+              if (error.status === 422) {
+                console.log("Etiket zaten mevcut: " + tag);
+              } else {
+                throw error;
+              }
             }
 
       - name: Surum etiketini dogrula
@@ -46,7 +73,7 @@ jobs:
             throw "Surum X.Y.Z formatinda olmali. Girilen: $env:RELEASE_TAG"
           }
 
-      - name: Surum etiketini main commitine olustur
+      - name: Surum etiketini main commitine olustur (workflow_dispatch)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/github-script@v7
         with:
@@ -59,11 +86,13 @@ jobs:
                 ref: `refs/tags/${tag}`,
                 sha: context.sha
               });
+              console.log("Etiket olusturuldu: " + tag);
             } catch (error) {
               if (error.status === 422) {
-                throw new Error(`${tag} etiketi zaten mevcut. Yeni bir sürüm numarası girin.`);
+                console.log("Etiket zaten mevcut: " + tag);
+              } else {
+                throw error;
               }
-              throw error;
             }
 
       - name: Etiketlenen kaynak kodu al
