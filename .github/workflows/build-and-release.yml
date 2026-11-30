@@ -37,9 +37,10 @@ jobs:
         if: github.event_name == 'push' && github.ref_type == 'branch'
         shell: pwsh
         run: |
-          $line = Select-String -Path build.bat -Pattern '^set VERSION='
-          if (-not $line) { throw "build.bat'ta 'set VERSION=' bulunamadi." }
-          $version = $line.Line -replace '^set VERSION=','' -replace '"','' -trim
+          $content = Get-Content build.bat -Raw
+          $match = [regex]::Match($content, 'set VERSION=([0-9]+\.[0-9]+\.[0-9]+)')
+          if (-not $match.Success) { throw "build.bat'ta 'set VERSION=' bulunamadi." }
+          $version = $match.Groups[1].Value
           $tag = "v$version"
           Write-Host "build.bat'tan surum: $tag"
           echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
