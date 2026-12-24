@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Ports;
 using System.Management;
+using System.Net.Sockets;
 
 namespace ModbusScan
 {
@@ -88,6 +89,8 @@ namespace ModbusScan
         private Stream _io;
         private string _description = "";
 
+        protected virtual string TransportName { get { return "RTU"; } }
+
         public override bool IsConnected { get { return _io != null; } }
 
         public override string Description { get { return _description; } }
@@ -123,6 +126,11 @@ namespace ModbusScan
         public void Connect(Stream io, string description)
         {
             Close();
+            AttachStream(io, description);
+        }
+
+        protected void AttachStream(Stream io, string description)
+        {
             _io = io;
             _description = description;
         }
@@ -168,12 +176,25 @@ namespace ModbusScan
             }
         }
 
-        protected override byte[] Transact(byte[] pdu, int timeoutMs)
+        protected override byte[] TransactCore(byte[] pdu, int timeoutMs)
         {
             Stream io = _io;
             if (io == null) throw new InvalidOperationException("Bağlantı yok.");
 
             byte[] frame = BuildFrame(UnitId, pdu);
+            ushort crc = (ushort)(frame[frame.Length - 2] | (frame[frame.Length - 1] << 8));
+            ModbusFrame tx = new ModbusFrame();
+            tx.Timestamp = DateTime.Now;
+            tx.IsTransmit = true;
+            tx.Transport = TransportName;
+            tx.UnitId = UnitId;
+            tx.Bytes = frame;
+            tx.HasCrc = true;
+            tx.CrcValid = true;
+            tx.CrcCalculated = crc;
+            tx.CrcReceived = crc;
+            RaiseFrame(tx);
+
             try
             {
                 if (io.CanTimeout)
@@ -203,7 +224,10 @@ namespace ModbusScan
             if (fc == (byte)(sentFunction | 0x80))
             {
                 byte code = ReadOne(io, timeoutMs);
-                VerifyCrc(io, new byte[] { unit, fc, code }, timeoutMs);
+                byte[] crc = ReadBlock(io, 2, timeoutMs);
+                byte[] errFrame = new byte[] { unit, fc, code, crc[0], crc[1] };
+                RaiseRtuReceived(errFrame);
+                VerifyCrcBytes(errFrame);
                 throw new ModbusException(sentFunction, code);
             }
             if (fc != sentFunction)
@@ -213,15 +237,18 @@ namespace ModbusScan
             byte[] received;
             byte[] body;
 
-            if (fc == 1 || fc == 2 || fc == 3 || fc == 4)
+            if (fc == 1 || fc == 2 || fc == 3 || fc == 4 || fc == 23)
             {
                 byte count = ReadOne(io, timeoutMs);
                 byte[] data = ReadBlock(io, count, timeoutMs);
-                received = new byte[3 + count];
+                byte[] crc = ReadBlock(io, 2, timeoutMs);
+                received = new byte[3 + count + 2];
                 received[0] = unit;
                 received[1] = fc;
                 received[2] = count;
                 Array.Copy(data, 0, received, 3, count);
+                received[received.Length - 2] = crc[0];
+                received[received.Length - 1] = crc[1];
                 body = new byte[1 + count];
                 body[0] = count;
                 Array.Copy(data, 0, body, 1, count);
@@ -230,18 +257,39 @@ namespace ModbusScan
             {
                 int length = FixedBodyLength(fc);
                 byte[] data = ReadBlock(io, length, timeoutMs);
-                received = new byte[2 + length];
+                byte[] crc = ReadBlock(io, 2, timeoutMs);
+                received = new byte[2 + length + 2];
                 received[0] = unit;
                 received[1] = fc;
                 Array.Copy(data, 0, received, 2, length);
+                received[received.Length - 2] = crc[0];
+                received[received.Length - 1] = crc[1];
                 body = data;
             }
 
-            VerifyCrc(io, received, timeoutMs);
+            RaiseRtuReceived(received);
+            VerifyCrcBytes(received);
             return body;
         }
 
-        /// <summary>Bu istemcinin desteklediği sabit gövdeli yazma fonksiyonlarının yanıt uzunluğu.</summary>
+        private void RaiseRtuReceived(byte[] raw)
+        {
+            ushort got = raw.Length >= 3 ? (ushort)(raw[raw.Length - 2] | (raw[raw.Length - 1] << 8)) : (ushort)0;
+            ushort want = raw.Length >= 3 ? Crc16(raw, 0, raw.Length - 2) : (ushort)0;
+            ModbusFrame rx = new ModbusFrame();
+            rx.Timestamp = DateTime.Now;
+            rx.IsTransmit = false;
+            rx.Transport = TransportName;
+            rx.UnitId = raw.Length > 0 ? raw[0] : UnitId;
+            rx.Bytes = raw;
+            rx.HasCrc = true;
+            rx.CrcReceived = got;
+            rx.CrcCalculated = want;
+            rx.CrcValid = raw.Length >= 3 && got == want;
+            RaiseFrame(rx);
+        }
+
+        /// <summary>Bu istemcinin desteklediği sabit gövdeli yazma fonksiyonlarının yanıt uzunluğu (FC sonrasi).</summary>
         private static int FixedBodyLength(byte functionCode)
         {
             switch (functionCode)
@@ -251,16 +299,18 @@ namespace ModbusScan
                 case 15:
                 case 16:
                     return 4;
+                case 22:
+                    return 6;
                 default:
                     throw new IOException("FC" + functionCode.ToString("D2") + " için yanıt uzunluğu bilinmiyor.");
             }
         }
 
-        private static void VerifyCrc(Stream io, byte[] received, int timeoutMs)
+        private static void VerifyCrcBytes(byte[] received)
         {
-            byte[] crc = ReadBlock(io, 2, timeoutMs);
-            ushort got = (ushort)(crc[0] | (crc[1] << 8));
-            ushort want = Crc16(received, 0, received.Length);
+            int n = received.Length;
+            ushort got = (ushort)(received[n - 2] | (received[n - 1] << 8));
+            ushort want = Crc16(received, 0, n - 2);
             if (got != want)
                 throw new IOException("CRC hatalı: beklenen " + want.ToString("X4") + ", gelen " + got.ToString("X4") +
                                       " (gürültü, yanlış hız veya parite olabilir).");
@@ -289,7 +339,16 @@ namespace ModbusScan
                 return new TimeoutException("Yanıt gelmedi (" + timeoutMs + " ms) — cihaz adresi, hız ve pariteyi kontrol et.");
 
             IOException io = ex as IOException;
-            if (io != null && io.InnerException is TimeoutException)
+            if (io != null)
+            {
+                if (io.InnerException is TimeoutException)
+                    return new TimeoutException("Yanıt gelmedi (" + timeoutMs + " ms) — cihaz adresi, hız ve pariteyi kontrol et.");
+                SocketException se = io.InnerException as SocketException;
+                if (se != null && (se.SocketErrorCode == SocketError.TimedOut || se.SocketErrorCode == SocketError.WouldBlock))
+                    return new TimeoutException("Yanıt gelmedi (" + timeoutMs + " ms) — cihaz adresi, hız ve pariteyi kontrol et.");
+            }
+            SocketException direct = ex as SocketException;
+            if (direct != null && (direct.SocketErrorCode == SocketError.TimedOut || direct.SocketErrorCode == SocketError.WouldBlock))
                 return new TimeoutException("Yanıt gelmedi (" + timeoutMs + " ms) — cihaz adresi, hız ve pariteyi kontrol et.");
 
             return ex;
@@ -356,6 +415,51 @@ namespace ModbusScan
                 }
             }
             return crc;
+        }
+    }
+
+    /// <summary>
+    /// RTU-over-TCP: TCP soketi uzerinde MBAP yerine RTU ADU (birim id + PDU + CRC16) tasir.
+    /// Seri gateway/serial-to-Ethernet donusturuculeri icin kullanilir.
+    /// </summary>
+    public class ModbusRtuOverTcpClient : ModbusRtuClient
+    {
+        private TcpClient _tcp;
+
+        protected override string TransportName { get { return "RTU-over-TCP"; } }
+
+        public void Connect(string host, int port, int timeoutMs)
+        {
+            Close();
+            TcpClient client = new TcpClient();
+            IAsyncResult ar = client.BeginConnect(host, port, null, null);
+            bool ok = ar.AsyncWaitHandle.WaitOne(timeoutMs, true);
+            if (!ok)
+            {
+                try { client.Close(); } catch (Exception) { }
+                throw new TimeoutException("Baglanma zaman asimi: " + host + ":" + port + " (" + timeoutMs + " ms)");
+            }
+            try { client.EndConnect(ar); }
+            catch (Exception)
+            {
+                try { client.Close(); } catch (Exception) { }
+                throw;
+            }
+            client.NoDelay = true;
+            _tcp = client;
+            AttachStream(client.GetStream(), host + ":" + port + " (RTU/TCP)");
+        }
+
+        public override void Close()
+        {
+            base.Close();
+            TcpClient t = _tcp;
+            _tcp = null;
+            if (t != null)
+            {
+                try { t.Close(); }
+                catch (Exception) { }
+            }
         }
     }
 }

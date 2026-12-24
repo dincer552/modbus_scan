@@ -4,10 +4,54 @@ using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 
 namespace ModbusScan
 {
     public enum WordOrder { ABCD = 0, CDAB = 1, BADC = 2, DCBA = 3 }
+
+    /// <summary>Yakalanan ham Modbus cercevesi (TX/RX), monitor ve testler icin.</summary>
+    public class ModbusFrame
+    {
+        public DateTime Timestamp;
+        public bool IsTransmit;
+        public string Transport = "";
+        public byte UnitId;
+        public ushort TransactionId;
+        public bool HasTransactionId;
+        public byte[] Bytes = new byte[0];
+        public bool HasCrc;
+        public bool CrcValid;
+        public ushort CrcCalculated;
+        public ushort CrcReceived;
+
+        public string Direction { get { return IsTransmit ? "TX" : "RX"; } }
+        public string Hex { get { return ModbusClient.ToHex(Bytes); } }
+
+        public string Info
+        {
+            get
+            {
+                string s = "";
+                if (HasTransactionId) s += "TID=0x" + TransactionId.ToString("X4");
+                if (HasCrc)
+                {
+                    if (s.Length > 0) s += " ";
+                    s += "CRC=0x" + CrcReceived.ToString("X4") + " hesaplanan=0x" +
+                         CrcCalculated.ToString("X4") + (CrcValid ? " (gecerli)" : " (HATALI)");
+                }
+                return s;
+            }
+        }
+
+        public string ToLogLine()
+        {
+            string info = Info;
+            return Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " " +
+                   Direction.PadRight(2) + " " + Transport + " ID=" + UnitId +
+                   (info.Length > 0 ? " " + info : "") + " | " + Hex;
+        }
+    }
 
     public class ModbusException : Exception
     {
@@ -16,26 +60,46 @@ namespace ModbusScan
 
         public ModbusException(byte functionCode, byte exceptionCode)
             : base("Modbus hata yaniti: FC" + functionCode.ToString("D2") +
-                   ", hata kodu " + exceptionCode.ToString("D2") + " - " + Name(exceptionCode))
+                   ", hata kodu " + exceptionCode.ToString("D2") + " - " + Name(exceptionCode) +
+                   " (" + TurkishDescription(exceptionCode) + ")")
         {
             FunctionCode = functionCode;
             ExceptionCode = exceptionCode;
         }
 
-        /// <summary>Hata kodunun kısa adı; hem mesajda hem tabloda gösterilir.</summary>
+        /// <summary>Standart Modbus exception kodu adi (Ingilizce, Modbus spesifikasyonu).</summary>
         public static string Name(byte code)
         {
             switch (code)
             {
-                case 1: return "ILEGAL FUNCTION";
-                case 2: return "ILEGAL ADRES";
-                case 3: return "ILEGAL DEGER";
-                case 4: return "SIYAR ARIZASI";
-                case 6: return "MELEZGUL MESGUL";
-                case 8: return "HAFIZA HATASI";
-                case 10: return "KAPI YOLU YOK";
-                case 11: return "KAPI HEDEF CEVAP VERMEDI";
-                default: return "BILINMEYEN";
+                case 1: return "ILLEGAL FUNCTION";
+                case 2: return "ILLEGAL DATA ADDRESS";
+                case 3: return "ILLEGAL DATA VALUE";
+                case 4: return "SERVER DEVICE FAILURE";
+                case 5: return "ACKNOWLEDGE";
+                case 6: return "SERVER DEVICE BUSY";
+                case 8: return "MEMORY PARITY ERROR";
+                case 10: return "GATEWAY PATH UNAVAILABLE";
+                case 11: return "GATEWAY TARGET DEVICE FAILED TO RESPOND";
+                default: return "UNKNOWN EXCEPTION";
+            }
+        }
+
+        /// <summary>Hata kodunun kisa Turkce aciklamasi.</summary>
+        public static string TurkishDescription(byte code)
+        {
+            switch (code)
+            {
+                case 1: return "Gecersiz fonksiyon kodu";
+                case 2: return "Gecersiz veri adresi";
+                case 3: return "Gecersiz veri degeri";
+                case 4: return "Sunucu cihaz arizasi";
+                case 5: return "Istek alindi, islem suruyor";
+                case 6: return "Sunucu cihaz mesgul";
+                case 8: return "Bellek parite hatasi";
+                case 10: return "Ag gecidi yolu kullanilamiyor";
+                case 11: return "Ag gecidi hedef cihaz yanit vermedi";
+                default: return "Bilinmeyen Modbus hatasi";
             }
         }
     }
@@ -83,6 +147,27 @@ namespace ModbusScan
     {
         public byte UnitId = 1;
 
+        /// <summary>Iptal belirteci; okuma/yazma donguleri ve transaction baslari bunu kontrol eder.</summary>
+        public CancellationToken CancelToken = CancellationToken.None;
+
+        /// <summary>Ham TX/RX cerceveleri; monitor ve testler abone olur. Istisna protokolu bozmaz.</summary>
+        public event Action<ModbusFrame> FrameCaptured;
+
+        private readonly object _transactionLock = new object();
+
+        protected void ThrowIfCancelled()
+        {
+            if (CancelToken.IsCancellationRequested) throw new OperationCanceledException(CancelToken);
+        }
+
+        protected void RaiseFrame(ModbusFrame frame)
+        {
+            Action<ModbusFrame> handler = FrameCaptured;
+            if (handler == null) return;
+            try { handler(frame); }
+            catch (Exception) { /* Dinleyici hatasi iletisimi bozmamali. */ }
+        }
+
         public abstract bool IsConnected { get; }
 
         /// <summary>Durum satırında gösterilen bağlantı tanımı (ip:port veya COM3 9600 8N1).</summary>
@@ -112,6 +197,7 @@ namespace ModbusScan
             int done = 0, requests = 0;
             while (done < quantity)
             {
+                ThrowIfCancelled();
                 int take = ChunkCount(quantity - done, bits);
                 byte[] chunk = ReadChunk(functionCode, startAddress + done, take, timeoutMs);
                 Place(data, chunk, done, take, bits);
@@ -139,6 +225,7 @@ namespace ModbusScan
 
             while (done < quantity)
             {
+                ThrowIfCancelled();
                 int take = ChunkCount(quantity - done, bits);
                 try
                 {
@@ -166,6 +253,7 @@ namespace ModbusScan
                 // Parça bozuk: kayıtları tek tek deneyerek hatalı olanları işaretleyip devam et.
                 for (int i = 0; i < take; i++)
                 {
+                    ThrowIfCancelled();
                     int index = done + i;
                     try
                     {
@@ -285,7 +373,10 @@ namespace ModbusScan
         public static string ShortReason(Exception ex)
         {
             ModbusException me = ex as ModbusException;
-            if (me != null) return "ilegal hata " + me.ExceptionCode.ToString("D2") + " · " + ModbusException.Name(me.ExceptionCode);
+            if (me != null) return "ilegal hata " + me.ExceptionCode.ToString("D2") + " · " +
+                                      ModbusException.Name(me.ExceptionCode) + " (" +
+                                      ModbusException.TurkishDescription(me.ExceptionCode) + ")";
+            if (ex is OperationCanceledException) return "iptal edildi";
             if (ex is TimeoutException) return "yanıt yok";
             if (ex is IOException) return "hatasi: " + OneLine(ex.Message);
             return ex.GetType().Name + ": " + OneLine(ex.Message);
@@ -371,6 +462,125 @@ namespace ModbusScan
             return echo;
         }
 
+        /// <summary>FC15 ile bitisik birden cok bobini yazar. Bitler LSB-once paketlenir (coil 0 = byte0 bit0).</summary>
+        public byte[] WriteMultipleCoils(int address, bool[] values, int timeoutMs)
+        {
+            if (values == null) throw new ArgumentException("Yazilacak bobin degerleri bos.");
+            int quantity = values.Length;
+            if (quantity < 1 || quantity > 1968) throw new ArgumentException("Adet 1..1968 bobin olmali.");
+            if (address < 0 || address + quantity > 65536)
+                throw new ArgumentException("Adres alani 0..65535: @" + address + " icin en fazla " +
+                                           (65536 - address) + " bobin yazilabilir.");
+
+            byte[] packed = PackBits(values);
+            byte[] body = new byte[6 + packed.Length];
+            body[0] = 15;
+            body[1] = (byte)((address >> 8) & 0xFF);
+            body[2] = (byte)(address & 0xFF);
+            body[3] = (byte)((quantity >> 8) & 0xFF);
+            body[4] = (byte)(quantity & 0xFF);
+            body[5] = (byte)packed.Length;
+            Array.Copy(packed, 0, body, 6, packed.Length);
+
+            byte[] echo = Transact(body, timeoutMs);
+            if (echo.Length != 4)
+                throw new IOException("FC15 yaniti " + echo.Length + " bayt, beklenen 4.");
+            int echoAddress = (echo[0] << 8) | echo[1];
+            int echoQuantity = (echo[2] << 8) | echo[3];
+            if (echoAddress != address || echoQuantity != quantity)
+                throw new IOException("FC15 yankisi tutmadi: adres " + echoAddress + "/" + address +
+                                      ", adet " + echoQuantity + "/" + quantity + ".");
+            return echo;
+        }
+
+        /// <summary>FC15 icin bobin dizisini LSB-once baytlara paketler.</summary>
+        public static byte[] PackBits(bool[] values)
+        {
+            if (values == null) throw new ArgumentNullException("values");
+            byte[] packed = new byte[(values.Length + 7) / 8];
+            for (int i = 0; i < values.Length; i++)
+                if (values[i]) packed[i / 8] |= (byte)(1 << (i % 8));
+            return packed;
+        }
+
+        /// <summary>FC22 Mask Write Register: Sonuc = (Mevcut AND AndMask) OR (OrMask AND (NOT AndMask)).</summary>
+        public byte[] MaskWriteRegister(int address, int andMask, int orMask, int timeoutMs)
+        {
+            if (address < 0 || address > 65535) throw new ArgumentException("Adres 0..65535 olmali.");
+            if (andMask < 0 || andMask > 0xFFFF || orMask < 0 || orMask > 0xFFFF)
+                throw new ArgumentException("Maske degerleri 0..0xFFFF araliginda olmali.");
+            byte[] body = new byte[7];
+            body[0] = 22;
+            body[1] = (byte)((address >> 8) & 0xFF);
+            body[2] = (byte)(address & 0xFF);
+            body[3] = (byte)((andMask >> 8) & 0xFF);
+            body[4] = (byte)(andMask & 0xFF);
+            body[5] = (byte)((orMask >> 8) & 0xFF);
+            body[6] = (byte)(orMask & 0xFF);
+
+            byte[] echo = Transact(body, timeoutMs);
+            if (echo.Length != 6)
+                throw new IOException("FC22 yaniti " + echo.Length + " bayt, beklenen 6.");
+            for (int i = 0; i < 6; i++)
+            {
+                if (echo[i] != body[i + 1])
+                    throw new IOException("FC22 yankisi tutmadi (bayt " + i + "): gelen 0x" +
+                                          echo[i].ToString("X2") + ", beklenen 0x" + body[i + 1].ToString("X2") + ".");
+            }
+            return echo;
+        }
+
+        /// <summary>FC23 Read/Write Multiple Registers: once yazar, ayni istekte istenen araligi okur.</summary>
+        public RegisterRead ReadWriteMultipleRegisters(int readAddress, int readQuantity,
+                                                      int writeAddress, byte[] writeData, int timeoutMs)
+        {
+            if (readAddress < 0 || readQuantity < 1 || readQuantity > 125 ||
+                readAddress + readQuantity > 65536)
+                throw new ArgumentException("Okunacak aralik 1..125 kayit ve 0..65535 icinde olmali.");
+            if (writeData == null || writeData.Length % 2 != 0)
+                throw new ArgumentException("Yazilacak bayt sayisi cift olmali (2 bayt = 1 kelime).");
+            int writeQuantity = writeData.Length / 2;
+            if (writeAddress < 0 || writeAddress + writeQuantity > 65536)
+                throw new ArgumentException("Yazilacak adres alani 0..65535 icinde olmali.");
+            if (writeQuantity < 1 || writeQuantity > 121)
+                throw new ArgumentException("Yazilacak adet 1..121 kelime olmali.");
+
+            byte[] body = new byte[10 + writeData.Length];
+            body[0] = 23;
+            body[1] = (byte)((readAddress >> 8) & 0xFF);
+            body[2] = (byte)(readAddress & 0xFF);
+            body[3] = (byte)((readQuantity >> 8) & 0xFF);
+            body[4] = (byte)(readQuantity & 0xFF);
+            body[5] = (byte)((writeAddress >> 8) & 0xFF);
+            body[6] = (byte)(writeAddress & 0xFF);
+            body[7] = (byte)((writeQuantity >> 8) & 0xFF);
+            body[8] = (byte)(writeQuantity & 0xFF);
+            body[9] = (byte)writeData.Length;
+            Array.Copy(writeData, 0, body, 10, writeData.Length);
+
+            byte[] response = Transact(body, timeoutMs);
+            if (response.Length == 0)
+                throw new IOException("FC23 bos yanit verdi (byte count alani yok).");
+            int byteCount = response[0];
+            int expected = readQuantity * 2;
+            if (byteCount != response.Length - 1)
+                throw new IOException("FC23 byte count tutarsiz: bildirilen " + byteCount + ", gelen " + (response.Length - 1) + ".");
+            if (byteCount != expected)
+                throw new IOException("FC23 beklenen " + expected + " bayt yerine " + byteCount + " bayt geldi.");
+
+            byte[] data = new byte[byteCount];
+            Array.Copy(response, 1, data, 0, byteCount);
+            RegisterRead result = new RegisterRead();
+            result.FunctionCode = 23;
+            result.StartAddress = readAddress;
+            result.Quantity = readQuantity;
+            result.Data = data;
+            result.BytesPerItem = 2;
+            result.Requests = 1;
+            result.ElapsedMilliseconds = 0;
+            return result;
+        }
+
         private static void ExpectEcho(byte[] echo, byte functionCode, int address, string what, int value)
         {
             if (echo.Length != 4)
@@ -385,10 +595,23 @@ namespace ModbusScan
         }
 
         /// <summary>
+        /// Ayni istemci uzerindeki transaction'lari siraya sokar: poll, tarama ve yazma ayni
+        /// anda ayni soketi karistirmaz. Iptal edilmis istek cihaza gitmez.
+        /// </summary>
+        protected byte[] Transact(byte[] pdu, int timeoutMs)
+        {
+            lock (_transactionLock)
+            {
+                ThrowIfCancelled();
+                return TransactCore(pdu, timeoutMs);
+            }
+        }
+
+        /// <summary>
         /// PDU'yu taşımaya özgü çerçeveye sarıp yanıt gövdesini (fonksiyon kodu sonrası,
         /// CRC/MBAP hariç) döndürür. Modbus exception'ı ModbusException olarak fırlatılır.
         /// </summary>
-        protected abstract byte[] Transact(byte[] pdu, int timeoutMs);
+        protected abstract byte[] TransactCore(byte[] pdu, int timeoutMs);
 
         public static int UInt16(byte[] d, int i) { return (d[i] << 8) | d[i + 1]; }
 
@@ -538,21 +761,32 @@ namespace ModbusScan
         }
 
         /// <summary>PDU gönderir, MBAP başlığını doğrular, fonksiyon kodu sonrası gövdeyi döndürür.</summary>
-        protected override byte[] Transact(byte[] pdu, int timeoutMs)
+        protected override byte[] TransactCore(byte[] pdu, int timeoutMs)
         {
             if (!IsConnected) throw new InvalidOperationException("Bağlantı yok.");
 
             _transaction = (ushort)(_transaction + 1);
+            ushort tid = _transaction;
             int length = pdu.Length + 1;
 
             byte[] frame = new byte[7 + pdu.Length];
-            frame[0] = (byte)((_transaction >> 8) & 0xFF);
-            frame[1] = (byte)(_transaction & 0xFF);
+            frame[0] = (byte)((tid >> 8) & 0xFF);
+            frame[1] = (byte)(tid & 0xFF);
             frame[2] = 0; frame[3] = 0;
             frame[4] = (byte)((length >> 8) & 0xFF);
             frame[5] = (byte)(length & 0xFF);
             frame[6] = UnitId;
             Array.Copy(pdu, 0, frame, 7, pdu.Length);
+
+            ModbusFrame tx = new ModbusFrame();
+            tx.Timestamp = DateTime.Now;
+            tx.IsTransmit = true;
+            tx.Transport = "TCP";
+            tx.UnitId = UnitId;
+            tx.TransactionId = tid;
+            tx.HasTransactionId = true;
+            tx.Bytes = frame;
+            RaiseFrame(tx);
 
             _net.ReadTimeout = timeoutMs;
             _net.WriteTimeout = timeoutMs;
@@ -570,10 +804,39 @@ namespace ModbusScan
             byte gotFunction = head[7];
 
             if (gotFunction == (byte)(sentFunction | 0x80))
-                throw new ModbusException(sentFunction, ReadExact(1)[0]);
+            {
+                byte code = ReadExact(1)[0];
+                byte[] errRaw = new byte[head.Length + 1];
+                Array.Copy(head, 0, errRaw, 0, head.Length);
+                errRaw[head.Length] = code;
+                RaiseTcpReceived(tid, errRaw);
+                throw new ModbusException(sentFunction, code);
+            }
 
-            if (rlen < 2) return new byte[0];
-            return ReadExact(rlen - 2);
+            if (rlen < 2)
+            {
+                RaiseTcpReceived(tid, head);
+                return new byte[0];
+            }
+            byte[] body = ReadExact(rlen - 2);
+            byte[] raw = new byte[head.Length + body.Length];
+            Array.Copy(head, 0, raw, 0, head.Length);
+            Array.Copy(body, 0, raw, head.Length, body.Length);
+            RaiseTcpReceived(tid, raw);
+            return body;
+        }
+
+        private void RaiseTcpReceived(ushort tid, byte[] raw)
+        {
+            ModbusFrame rx = new ModbusFrame();
+            rx.Timestamp = DateTime.Now;
+            rx.IsTransmit = false;
+            rx.Transport = "TCP";
+            rx.UnitId = UnitId;
+            rx.TransactionId = tid;
+            rx.HasTransactionId = true;
+            rx.Bytes = raw;
+            RaiseFrame(rx);
         }
 
         private byte[] ReadExact(int count)

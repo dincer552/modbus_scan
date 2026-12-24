@@ -364,7 +364,8 @@ namespace ModbusScan
 
                 WritePerformed = true;
                 WrittenFunctionCode = usedFc;
-                ShowResult(true, ReadBack(wide ? 2 : 1));
+                string readBack = ReadBack(wide ? 2 : 1, payload);
+                ShowResult(!readBack.Contains("DOĞRULANAMADI") && !readBack.Contains("geri okunamadı"), readBack);
             }
             catch (Exception ex)
             {
@@ -376,8 +377,8 @@ namespace ModbusScan
             }
         }
 
-        /// <summary>Yazılan kaydı geri okuyup "gelen değer" satırını hazırlar.</summary>
-        private string ReadBack(int words)
+        /// <summary>Yazılan kaydı geri okuyup beklenen değerle karşılaştırır ve "gelen değer" satırını hazırlar.</summary>
+        private string ReadBack(int words, byte[] expected)
         {
             try
             {
@@ -386,20 +387,31 @@ namespace ModbusScan
                 if (_isCoil)
                 {
                     int bit = back.Data[0] & 1;
-                    return "Geri okundu: " + (bit == 1 ? "ACIK (1)" : "KAPALI (0)");
+                    bool want = expected != null && (expected[0] & 0xFF) == 0xFF;
+                    string coilText = "Geri okundu: " + (bit == 1 ? "ACIK (1)" : "KAPALI (0)");
+                    if ((bit == 1) != want)
+                        return coilText + " — DOĞRULANAMADI (beklenen " + (want ? "ACIK" : "KAPALI") + ")";
+                    return coilText + " — doğrulandı";
                 }
                 string hex = ModbusTcpClient.ToHex(back.Data);
+                bool matches = expected != null && back.Data.Length >= expected.Length && expected.Length == words * 2;
+                if (matches)
+                {
+                    for (int i = 0; i < expected.Length; i++)
+                        if (back.Data[i] != expected[i]) { matches = false; break; }
+                }
+                string suffix = matches ? " — doğrulandı" : " — DOĞRULANAMADI (beklenen " + ModbusTcpClient.ToHex(expected) + ")";
                 WordOrder order = (WordOrder)cmbWord.SelectedIndex;
                 if (words == 1)
                 {
                     int u = ModbusTcpClient.UInt16(back.Data, 0);
-                    return "Geri okundu: " + hex + " = " + u + " (int16 " + ModbusTcpClient.Int16(back.Data, 0) + ")";
+                    return "Geri okundu: " + hex + " = " + u + " (int16 " + ModbusTcpClient.Int16(back.Data, 0) + ")" + suffix;
                 }
                 switch (cmbType.SelectedIndex)
                 {
-                    case 3: return "Geri okundu: " + hex + " = " + ModbusTcpClient.FormatFloat(ModbusTcpClient.Float32(back.Data, 0, order)) + " (" + order + ")";
-                    case 4: return "Geri okundu: " + hex + " = " + ModbusTcpClient.UInt32(back.Data, 0, order) + " (" + order + ")";
-                    default: return "Geri okundu: " + hex + " = " + ModbusTcpClient.Int32(back.Data, 0, order) + " (" + order + ")";
+                    case 3: return "Geri okundu: " + hex + " = " + ModbusTcpClient.FormatFloat(ModbusTcpClient.Float32(back.Data, 0, order)) + " (" + order + ")" + suffix;
+                    case 4: return "Geri okundu: " + hex + " = " + ModbusTcpClient.UInt32(back.Data, 0, order) + " (" + order + ")" + suffix;
+                    default: return "Geri okundu: " + hex + " = " + ModbusTcpClient.Int32(back.Data, 0, order) + " (" + order + ")" + suffix;
                 }
             }
             catch (Exception ex)

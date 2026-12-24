@@ -17,6 +17,7 @@ namespace ModbusScan
     {
         private readonly ModbusTcpClient _tcp = new ModbusTcpClient();
         private readonly ModbusRtuClient _rtu = new ModbusRtuClient();
+        private readonly ModbusRtuOverTcpClient _rtuOverTcp = new ModbusRtuOverTcpClient();
         private readonly BacNetIpClient _bacnet = new BacNetIpClient();
 
         private GroupBox gbConnection;
@@ -108,6 +109,16 @@ namespace ModbusScan
         // Tarama cihazina baglan
         private Button btnScanToggle;
 
+        // P0/P1 arac butonlari ve ham cerceve kaydi
+        private Button btnAdvancedWrite, btnAutoPoll, btnMonitor, btnCsvTools, btnTcpScan, btnProfiles;
+        private readonly List<ModbusFrame> _frameLog = new List<ModbusFrame>();
+        private readonly object _frameLogLock = new object();
+        private FrameMonitorForm _frameMonitor;
+        private AutoPollForm _autoPoll;
+        private ToolStripMenuItem _themeMenuItem;
+        private bool _darkTheme;
+        private const int MaxFrameLog = 5000;
+
         // Ayar kalıcılığı
         private static string SettingsPath()
         {
@@ -132,7 +143,9 @@ namespace ModbusScan
                     string val = parts[1].Trim();
                     switch (key)
                     {
-                        case "mode": cmbMode.SelectedIndex = val == "RS485" ? 1 : (val == "BACnet IP" ? 2 : 0); break;
+                        case "mode":
+                            cmbMode.SelectedIndex = val == "RS485" ? 1 : (val == "BACnet IP" ? 2 : (val == "RTU/TCP" ? 3 : 0));
+                            break;
                         case "bacnetlocalip": _bacnetLocalIp = val; break;
                         case "bacnetsubnet": _bacnetSubnetMask = val; break;
                         case "bacnetudpport": { int parsedPort; if (int.TryParse(val, out parsedPort) && parsedPort >= 1 && parsedPort <= 65535) _bacnetUdpPort = parsedPort; break; }
@@ -157,6 +170,7 @@ namespace ModbusScan
                         case "scanbauds": ApplyScanChecks(_scanBaudChecks, ScanBaudRates, val); break;
                         case "scanparities": ApplyScanChecks(_scanParityChecks, ScanParityNames, val); break;
                         case "scanstops": ApplyScanChecks(_scanStopChecks, ScanStopNames, val); break;
+                        case "theme": _darkTheme = string.Equals(val, "dark", StringComparison.OrdinalIgnoreCase); break;
                     }
                 }
             }
@@ -223,7 +237,7 @@ namespace ModbusScan
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 List<string> lines = new List<string>
                 {
-                    "mode=" + (SelectedIsRtu() ? "RS485" : (SelectedIsBacnet() ? "BACnet IP" : "TCP")),
+                    "mode=" + ModeLabel(),
                     "bacnetlocalip=" + _bacnetLocalIp,
                     "bacnetsubnet=" + _bacnetSubnetMask,
                     "bacnetudpport=" + _bacnetUdpPort.ToString(CultureInfo.InvariantCulture),
@@ -247,7 +261,8 @@ namespace ModbusScan
                     "scantimeout=" + txtScanTimeout.Text.Trim(),
                     "scanbauds=" + CheckedCsv(_scanBaudChecks, ScanBaudRates),
                     "scanparities=" + CheckedCsv(_scanParityChecks, ScanParityNames),
-                    "scanstops=" + CheckedCsv(_scanStopChecks, ScanStopNames)
+                    "scanstops=" + CheckedCsv(_scanStopChecks, ScanStopNames),
+                    "theme=" + (_darkTheme ? "dark" : "light")
                 };
                 File.WriteAllLines(path, lines.ToArray(), new UTF8Encoding(false));
             }
@@ -259,6 +274,9 @@ namespace ModbusScan
 
         public MainForm()
         {
+            _tcp.FrameCaptured += OnFrameCaptured;
+            _rtu.FrameCaptured += OnFrameCaptured;
+            _rtuOverTcp.FrameCaptured += OnFrameCaptured;
             BuildUi();
             FormClosing += delegate { SaveSettings(); };
             LoadDefinitions();
@@ -266,6 +284,8 @@ namespace ModbusScan
             ApplyMode();
             UpdateConnectionState(false);
             RelayoutPanels();
+            if (_themeMenuItem != null) _themeMenuItem.Checked = _darkTheme;
+            ApplyTheme(_darkTheme);
         }
 
         private ModbusClient Client
@@ -273,13 +293,28 @@ namespace ModbusScan
             get
             {
                 if (SelectedIsBacnet()) return null;
-                return SelectedIsRtu() ? (ModbusClient)_rtu : _tcp;
+                if (SelectedIsRtu()) return _rtu;
+                if (SelectedIsRtuOverTcp()) return _rtuOverTcp;
+                return _tcp;
             }
         }
 
         private bool SelectedIsRtu()
         {
             return cmbMode.SelectedIndex == 1;
+        }
+
+        private bool SelectedIsRtuOverTcp()
+        {
+            return cmbMode.SelectedIndex == 3;
+        }
+
+        private string ModeLabel()
+        {
+            if (SelectedIsBacnet()) return "BACnet IP";
+            if (SelectedIsRtu()) return "RS485";
+            if (SelectedIsRtuOverTcp()) return "RTU/TCP";
+            return "TCP";
         }
 
         private void BuildUi()
@@ -305,7 +340,7 @@ namespace ModbusScan
             cmbMode = new ComboBox();
             cmbMode.DropDownStyle = ComboBoxStyle.DropDownList;
             cmbMode.SetBounds(66, 1, 64, 22);
-            cmbMode.Items.AddRange(new object[] { "TCP", "RS485", "BACnet IP" });
+            cmbMode.Items.AddRange(new object[] { "TCP", "RS485", "BACnet IP", "RTU/TCP" });
             cmbMode.SelectedIndex = 0;
             cmbMode.SelectedIndexChanged += OnModeChanged;
             gbConnection.Controls.Add(cmbMode);
@@ -753,6 +788,25 @@ namespace ModbusScan
             btnScanToggle.SetBounds(8, 196, 90, 23);
             btnScanToggle.Click += OnScanToggle;
 
+            btnAdvancedWrite = MakeToolButton("FC15/22/23", 102, 60);
+            btnAdvancedWrite.Click += OnAdvancedWrite;
+            btnAutoPoll = MakeToolButton("Oto Poll", 166, 60);
+            btnAutoPoll.Click += OnAutoPoll;
+            btnMonitor = MakeToolButton("Monitör", 230, 60);
+            btnMonitor.Click += OnFrameMonitor;
+            btnCsvTools = MakeToolButton("CSV", 294, 60);
+            btnCsvTools.Click += OnCsvMenu;
+            btnTcpScan = MakeToolButton("TCP Tara", 358, 60);
+            btnTcpScan.Click += OnTcpScan;
+            btnProfiles = MakeToolButton("Profil", 422, 60);
+            btnProfiles.Click += OnProfiles;
+            Controls.Add(btnAdvancedWrite);
+            Controls.Add(btnAutoPoll);
+            Controls.Add(btnMonitor);
+            Controls.Add(btnCsvTools);
+            Controls.Add(btnTcpScan);
+            Controls.Add(btnProfiles);
+
             BuildAppMenu();
             BuildScanUi();
 
@@ -816,6 +870,23 @@ namespace ModbusScan
             _appMenu = new ContextMenuStrip();
             _appMenu.Items.Add("Masaüstü + Başlat Menüsü kısayolu oluştur", null, OnCreateShortcuts);
             _appMenu.Items.Add("Kısayolları kaldır", null, OnRemoveShortcuts);
+            _appMenu.Items.Add(new ToolStripSeparator());
+            _appMenu.Items.Add("Gelişmiş yazma (FC15/22/23)...", null, OnAdvancedWrite);
+            _appMenu.Items.Add("Otomatik poll...", null, OnAutoPoll);
+            _appMenu.Items.Add("Çerçeve monitörü...", null, OnFrameMonitor);
+            _appMenu.Items.Add("TCP cihaz taraması...", null, OnTcpScan);
+            _appMenu.Items.Add("Cihaz profilleri...", null, OnProfiles);
+            _appMenu.Items.Add("Modbus Slave simülatörü...", null, OnSlaveSimulator);
+            _appMenu.Items.Add("Okuma tablosunu CSV kaydet...", null, OnExportReadCsv);
+            _appMenu.Items.Add("Tarama sonuçlarını CSV kaydet...", null, OnExportScanCsv);
+            _appMenu.Items.Add("Adres haritasını dışa aktar (CSV)...", null, OnExportDefinitions);
+            _appMenu.Items.Add("Adres haritası içe aktar (CSV)...", null, OnImportDefinitions);
+            _appMenu.Items.Add("Örnek adres haritası şablonu kaydet (CSV)...", null, OnExportDefinitionTemplate);
+            _appMenu.Items.Add(new ToolStripSeparator());
+            _themeMenuItem = new ToolStripMenuItem("Koyu tema");
+            _themeMenuItem.CheckOnClick = true;
+            _themeMenuItem.Click += OnToggleTheme;
+            _appMenu.Items.Add(_themeMenuItem);
             ContextMenuStrip = _appMenu;
             // Özet satırı her zaman görünür: butonların yerini bozmadan menüye oradan da erişilebiliyor.
             lblSummary.ContextMenuStrip = _appMenu;
@@ -1009,6 +1080,7 @@ namespace ModbusScan
             if (!int.TryParse(txtScanTimeout.Text.Trim(), out scanMs) || scanMs < 50) scanMs = 150;
 
             bool rtu = SelectedIsRtu();
+            bool rtuOverTcp = SelectedIsRtuOverTcp();
             List<SerialCombo> combos = null;
             if (rtu)
             {
@@ -1027,7 +1099,7 @@ namespace ModbusScan
             btnScanRun.Enabled = false;
             btnScanStop.Visible = true;
             btnScanStop.Enabled = true;
-            RunScanAsync(uStart, uEnd, scanMs, rtu, combos);
+            RunScanAsync(uStart, uEnd, scanMs, rtu, combos, rtuOverTcp);
         }
 
         private void OnScanStop(object sender, EventArgs e)
@@ -1037,7 +1109,7 @@ namespace ModbusScan
             lblSummary.Text = "Tarama durduruluyor...";
         }
 
-        private void RunScanAsync(int uStart, int uEnd, int scanMs, bool rtu, List<SerialCombo> combos)
+        private void RunScanAsync(int uStart, int uEnd, int scanMs, bool rtu, List<SerialCombo> combos, bool rtuOverTcp)
         {
             btnScanRun.Enabled = false;
             btnScanRun.Text = "Taranıyor...";
@@ -1052,11 +1124,11 @@ namespace ModbusScan
             int connTimeout;
             if (!int.TryParse(txtTimeout.Text.Trim(), out connTimeout) || connTimeout < 100) connTimeout = 2000;
             int comboCount = (combos != null) ? combos.Count : 1;
-            string modeText = rtu ? "RS485" : "TCP";
+            string modeText = rtu ? "RS485" : (rtuOverTcp ? "RTU/TCP" : "TCP");
 
             System.Threading.Thread worker = new System.Threading.Thread(delegate()
             {
-                ModbusClient client = rtu ? (ModbusClient)_rtu : _tcp;
+                ModbusClient client = rtu ? (ModbusClient)_rtu : (rtuOverTcp ? (ModbusClient)_rtuOverTcp : (ModbusClient)_tcp);
                 byte origUnit = client.UnitId;
                 int found = 0;
                 int scanned = 0;
@@ -1395,6 +1467,7 @@ namespace ModbusScan
         {
             bool rtu = SelectedIsRtu();
             bool bacnet = SelectedIsBacnet();
+            bool rtuOverTcp = SelectedIsRtuOverTcp();
 
             lblIp.Visible = !rtu && !bacnet;
             txtIp.Visible = !rtu && !bacnet;
@@ -1440,7 +1513,7 @@ namespace ModbusScan
             cmbWordOrder.Visible = !bacnet && IsWideType();
             btnBacnetBrowse.Visible = bacnet;
             btnBacnetBrowse.Enabled = bacnet && _bacnet.IsConnected;
-            gbRead.Text = bacnet ? "BACnet/IP" : "Okuma";
+            gbRead.Text = bacnet ? "BACnet/IP" : (rtuOverTcp ? "Okuma (RTU/TCP)" : "Okuma");
 
             if (rtu)
             {
@@ -1649,6 +1722,7 @@ namespace ModbusScan
 
             bool rtu = SelectedIsRtu();
             bool bacnet = SelectedIsBacnet();
+            bool rtuOverTcp = SelectedIsRtuOverTcp();
             byte unit = 1;
             if (!bacnet && !byte.TryParse(txtUnit.Text.Trim(), out unit))
             {
@@ -1713,12 +1787,20 @@ namespace ModbusScan
                         UpdateConnectionState(false);
                         return;
                     }
-                    _tcp.UnitId = unit;
-                    _tcp.Connect(ip, port, timeoutMs);
+                    if (rtuOverTcp)
+                    {
+                        _rtuOverTcp.UnitId = unit;
+                        _rtuOverTcp.Connect(ip, port, timeoutMs);
+                    }
+                    else
+                    {
+                        _tcp.UnitId = unit;
+                        _tcp.Connect(ip, port, timeoutMs);
+                    }
                 }
 
                 int ms = (int)(DateTime.Now - t0).TotalMilliseconds;
-                string modeName = rtu ? "RS485" : (bacnet ? "BACnet IP" : "TCP");
+                string modeName = rtu ? "RS485" : (bacnet ? "BACnet IP" : (rtuOverTcp ? "RTU/TCP" : "TCP"));
                 Log("Bağlandı (" + modeName + "): " + ClientDescription(modeName) + " " + ms + " ms");
                 UpdateConnectionState(true);
                 SaveSettings();
@@ -1751,8 +1833,10 @@ namespace ModbusScan
 
         private void OnDisconnect(object sender, EventArgs e)
         {
+            if (_autoPoll != null && !_autoPoll.IsDisposed) _autoPoll.Close();
             _tcp.Close();
             _rtu.Close();
+            _rtuOverTcp.Close();
             _bacnet.Close();
             Log("Bağlantı kesildi.");
             UpdateConnectionState(false);
@@ -1775,9 +1859,9 @@ namespace ModbusScan
             cmbParity.Enabled = !connected;
             cmbStop.Enabled = !connected;
             lblStatus.Text = connected
-                ? "Durum: bağlı → " + ClientDescription(SelectedIsRtu() ? "RS485" : (bacnet ? "BACnet IP" : "TCP"))
+                ? "Durum: bağlı → " + ClientDescription(ModeLabel())
                 : "Durum: bağlı değil";
-            lblStatus.ForeColor = connected ? Color.FromArgb(0, 128, 0) : Color.Gray;
+            lblStatus.ForeColor = connected ? (_darkTheme ? Color.LightGreen : Color.FromArgb(0, 128, 0)) : (_darkTheme ? Color.Silver : Color.Gray);
         }
 
         private void OnRead(object sender, EventArgs e)
@@ -1809,6 +1893,7 @@ namespace ModbusScan
             byte fc = SelectedFunction();
             DateTime start = DateTime.Now;
             RegisterRead read;
+            Client.CancelToken = System.Threading.CancellationToken.None;
             Client.Progress = ReportReadProgress;
             try
             {
@@ -2288,7 +2373,7 @@ namespace ModbusScan
                 if (failed)
                 {
                     DataGridViewCell cell = grid.Rows[rowIndex].Cells["colValue"];
-                    cell.Style.ForeColor = Color.Firebrick;
+                    cell.Style.ForeColor = _darkTheme ? Color.Salmon : Color.Firebrick;
                     cell.ToolTipText = read.ItemErrors[i];
                 }
             }
@@ -2571,6 +2656,492 @@ namespace ModbusScan
 
         private RegisterRead _lastRead;
 
+        private static Button MakeToolButton(string text, int x, int width)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.SetBounds(x, 196, width, 23);
+            b.Font = new Font("Segoe UI", 7.5f);
+            return b;
+        }
+
+        // ---- Ham cerceve kaydi / monitor ----
+        private void OnFrameCaptured(ModbusFrame frame)
+        {
+            if (frame == null) return;
+            lock (_frameLogLock)
+            {
+                _frameLog.Add(frame);
+                if (_frameLog.Count > MaxFrameLog) _frameLog.RemoveRange(0, _frameLog.Count - MaxFrameLog);
+            }
+            if (_frameMonitor != null && !_frameMonitor.IsDisposed)
+            {
+                Ui(delegate
+                {
+                    if (_frameMonitor != null && !_frameMonitor.IsDisposed) _frameMonitor.AddFrame(frame);
+                });
+            }
+        }
+
+        private void OnFrameMonitor(object sender, EventArgs e)
+        {
+            if (_frameMonitor == null || _frameMonitor.IsDisposed)
+            {
+                List<ModbusFrame> initial;
+                lock (_frameLogLock) initial = new List<ModbusFrame>(_frameLog);
+                FrameMonitorForm form = new FrameMonitorForm(initial);
+                form.FormClosed += delegate { _frameMonitor = null; };
+                _frameMonitor = form;
+                form.Show(this);
+            }
+            else
+            {
+                _frameMonitor.Activate();
+            }
+        }
+
+        private string ModbusModeName()
+        {
+            return SelectedIsRtu() ? "RS485" : (SelectedIsRtuOverTcp() ? "RTU/TCP" : "TCP");
+        }
+
+        private string ActiveDeviceDescription()
+        {
+            ModbusClient client = Client;
+            if (client != null && client.IsConnected) return client.Description;
+            if (SelectedIsRtu()) return cmbSerialPort.Text.Trim() + " " + cmbBaud.Text.Trim() + " " + cmbParity.Text.Trim() + " " + cmbStop.Text.Trim();
+            return txtIp.Text.Trim() + ":" + txtPort.Text.Trim();
+        }
+
+        // ---- CSV disa/ice aktarma ----
+        private void OnCsvMenu(object sender, EventArgs e)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("Okuma tablosunu CSV kaydet (Excel uyumlu)...", null, OnExportReadCsv);
+            menu.Items.Add("Tarama sonuçlarını CSV kaydet...", null, OnExportScanCsv);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Adres haritasını dışa aktar (CSV)...", null, OnExportDefinitions);
+            menu.Items.Add("Adres haritasını içe aktar (CSV)...", null, OnImportDefinitions);
+            menu.Items.Add("Örnek adres haritası şablonu kaydet (CSV)...", null, OnExportDefinitionTemplate);
+            menu.Show(btnCsvTools, new Point(0, btnCsvTools.Height));
+        }
+
+        private void OnExportReadCsv(object sender, EventArgs e)
+        {
+            if (_lastRead == null)
+            {
+                MessageBox.Show(this, "Dışa aktarılacak okuma yok. Önce bir okuma yapın.", "CSV dışa aktarma",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Filter = "CSV dosyası (*.csv)|*.csv|Tüm dosyalar (*.*)|*.*";
+                dlg.FileName = "modbus_okuma_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    string csv = CsvExporter.BuildReadCsv(_lastRead, chkConvention.Checked,
+                        cmbDecode.SelectedIndex, (WordOrder)cmbWordOrder.SelectedIndex,
+                        ModbusModeName(), ActiveDeviceDescription(), DateTime.Now, _definitions);
+                    CsvExporter.WriteFile(dlg.FileName, csv);
+                    Log("CSV kaydedildi: " + _lastRead.Quantity + " satır → " + dlg.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "CSV kaydedilemedi: " + ex.Message, "CSV dışa aktarma",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void OnExportScanCsv(object sender, EventArgs e)
+        {
+            if (scanResultGrid.Rows.Count == 0)
+            {
+                MessageBox.Show(this, "Dışa aktarılacak tarama sonucu yok.", "CSV dışa aktarma",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Filter = "CSV dosyası (*.csv)|*.csv|Tüm dosyalar (*.*)|*.*";
+                dlg.FileName = "modbus_tarama_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    List<string[]> rows = new List<string[]>();
+                    for (int i = 0; i < scanResultGrid.Rows.Count; i++)
+                    {
+                        DataGridViewRow r = scanResultGrid.Rows[i];
+                        rows.Add(new string[] {
+                            CellText(r, "rDevice"), CellText(r, "rAddress"),
+                            CellText(r, "rValue"), CellText(r, "rDef")
+                        });
+                    }
+                    string csv = CsvExporter.BuildScanCsv(rows, ModbusModeName(), ActiveDeviceDescription(), DateTime.Now);
+                    CsvExporter.WriteFile(dlg.FileName, csv);
+                    Log("Tarama CSV kaydedildi: " + rows.Count + " satır → " + dlg.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "CSV kaydedilemedi: " + ex.Message, "CSV dışa aktarma",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private static string CellText(DataGridViewRow row, string columnName)
+        {
+            object v = row.Cells[columnName].Value;
+            return v == null ? "" : Convert.ToString(v, CultureInfo.InvariantCulture);
+        }
+
+        private void OnExportDefinitions(object sender, EventArgs e)
+        {
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Filter = "CSV adres haritası (*.csv)|*.csv|Tüm dosyalar (*.*)|*.*";
+                dlg.FileName = "modbus_adres_haritasi_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    string csv = CsvExporter.BuildDefinitionsCsv(_definitions);
+                    CsvExporter.WriteFile(dlg.FileName, csv);
+                    Log("Adres haritası dışa aktarıldı: " + _definitions.Count + " tanım → " + dlg.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Adres haritası kaydedilemedi: " + ex.Message, "Adres haritası",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void OnImportDefinitions(object sender, EventArgs e)
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Filter = "CSV adres haritası (*.csv)|*.csv|Tüm dosyalar (*.*)|*.*";
+                dlg.Title = "Adres haritası içe aktar (Function,Address,Definition)";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    int imported;
+                    Dictionary<string, string> parsed = CsvExporter.ParseDefinitionsCsv(
+                        File.ReadAllText(dlg.FileName, Encoding.UTF8), out imported);
+                    if (imported == 0)
+                    {
+                        MessageBox.Show(this, "Dosyada geçerli tanım satırı bulunamadı.", "Adres haritası",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    bool replace = true;
+                    if (_definitions.Count > 0)
+                    {
+                        DialogResult answer = MessageBox.Show(this,
+                            "Mevcut " + _definitions.Count + " tanımın üzerine yazılsın mı?\n\nEvet: değiştir\nHayır: birleştir",
+                            "Adres haritası içe aktar", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                        if (answer == DialogResult.Cancel) return;
+                        replace = answer == DialogResult.Yes;
+                    }
+                    if (replace) _definitions.Clear();
+                    foreach (KeyValuePair<string, string> kv in parsed) _definitions[kv.Key] = kv.Value;
+                    SaveDefinitions();
+                    if (_lastRead != null) ShowRead(_lastRead);
+                    Log("Adres haritası içe aktarıldı: " + imported + " tanım → " + dlg.FileName);
+                    MessageBox.Show(this, imported + " tanım içe aktarıldı.", "Adres haritası",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Adres haritası içe aktarılamadı: " + ex.Message, "Adres haritası",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void OnExportDefinitionTemplate(object sender, EventArgs e)
+        {
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Filter = "CSV adres haritası (*.csv)|*.csv|Tüm dosyalar (*.*)|*.*";
+                dlg.FileName = "modbus_adres_sablonu.csv";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    StringBuilder sb = new StringBuilder();
+                    sb.Append("Function,Address,Definition\r\n");
+                    sb.Append("3,0,\"Örnek: Holding register 40001 (FC03, PDU 0)\"\r\n");
+                    sb.Append("3,1,\"Örnek: Holding register 40002 (FC03, PDU 1)\"\r\n");
+                    sb.Append("4,0,\"Örnek: Input register 30001 (FC04, PDU 0)\"\r\n");
+                    sb.Append("1,0,\"Örnek: Coil 00001 (FC01, PDU 0)\"\r\n");
+                    sb.Append("2,0,\"Örnek: Discrete input 10001 (FC02, PDU 0)\"\r\n");
+                    CsvExporter.WriteFile(dlg.FileName, sb.ToString());
+                    Log("Adres haritası şablonu kaydedildi → " + dlg.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Şablon kaydedilemedi: " + ex.Message, "Adres haritası",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        // ---- Koyu tema ----
+        private void OnToggleTheme(object sender, EventArgs e)
+        {
+            _darkTheme = _themeMenuItem != null && _themeMenuItem.Checked;
+            ApplyTheme(_darkTheme);
+            UpdateConnectionState(Client != null && Client.IsConnected);
+            SaveSettings();
+        }
+
+        private void ApplyTheme(bool dark)
+        {
+            Color bg = dark ? Color.FromArgb(32, 32, 32) : SystemColors.Control;
+            Color fg = dark ? Color.WhiteSmoke : SystemColors.ControlText;
+            BackColor = bg;
+            ForeColor = fg;
+            ApplyThemeControls(this, dark, bg, fg);
+            DataGridView[] grids = new DataGridView[] { grid, scanResultGrid, bacnetDeviceGrid, commissioningGrid };
+            for (int i = 0; i < grids.Length; i++) ApplyGridTheme(grids[i], dark);
+            if (grid != null) grid.Invalidate();
+            if (scanResultGrid != null) scanResultGrid.Invalidate();
+        }
+
+        private static void ApplyThemeControls(Control parent, bool dark, Color bg, Color fg)
+        {
+            for (int i = 0; i < parent.Controls.Count; i++)
+            {
+                Control c = parent.Controls[i];
+                if (c is DataGridView) continue;
+                if (c is TextBox)
+                {
+                    TextBox tb = (TextBox)c;
+                    tb.BackColor = dark ? Color.FromArgb(45, 45, 48) : Color.White;
+                    tb.ForeColor = dark ? Color.WhiteSmoke : Color.Black;
+                    if (tb.ReadOnly) tb.BackColor = dark ? Color.FromArgb(38, 38, 40) : Color.White;
+                }
+                else if (c is ComboBox)
+                {
+                    c.BackColor = dark ? Color.FromArgb(45, 45, 48) : Color.White;
+                    c.ForeColor = dark ? Color.WhiteSmoke : Color.Black;
+                }
+                else if (c is Button)
+                {
+                    Button b = (Button)c;
+                    if (dark)
+                    {
+                        if (b.BackColor == SystemColors.Control)
+                        {
+                            b.FlatStyle = FlatStyle.Flat;
+                            b.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 95);
+                            b.BackColor = Color.FromArgb(58, 58, 62);
+                            b.ForeColor = Color.WhiteSmoke;
+                        }
+                    }
+                    else
+                    {
+                        if (b.BackColor != Color.FromArgb(0, 128, 0) && b.BackColor != Color.FromArgb(128, 0, 0))
+                        {
+                            b.FlatStyle = FlatStyle.Standard;
+                            b.BackColor = SystemColors.Control;
+                            b.ForeColor = SystemColors.ControlText;
+                        }
+                    }
+                }
+                else if (c is GroupBox || c is Panel)
+                {
+                    c.BackColor = bg;
+                    c.ForeColor = fg;
+                }
+                else if (c is Label || c is CheckBox)
+                {
+                    c.ForeColor = dark ? Color.Gainsboro : SystemColors.ControlText;
+                }
+                ApplyThemeControls(c, dark, bg, fg);
+            }
+        }
+
+        private static void ApplyGridTheme(DataGridView g, bool dark)
+        {
+            if (g == null) return;
+            g.EnableHeadersVisualStyles = !dark;
+            g.BackgroundColor = dark ? Color.FromArgb(32, 32, 32) : Color.White;
+            g.GridColor = dark ? Color.FromArgb(70, 70, 74) : SystemColors.ControlDark;
+            g.DefaultCellStyle.BackColor = dark ? Color.FromArgb(42, 42, 46) : Color.White;
+            g.DefaultCellStyle.ForeColor = dark ? Color.WhiteSmoke : Color.Black;
+            g.DefaultCellStyle.SelectionBackColor = dark ? Color.FromArgb(0, 110, 170) : SystemColors.Highlight;
+            g.DefaultCellStyle.SelectionForeColor = dark ? Color.White : SystemColors.HighlightText;
+            g.ColumnHeadersDefaultCellStyle.BackColor = dark ? Color.FromArgb(55, 55, 60) : SystemColors.Control;
+            g.ColumnHeadersDefaultCellStyle.ForeColor = dark ? Color.WhiteSmoke : SystemColors.ControlText;
+            g.RowHeadersDefaultCellStyle.BackColor = dark ? Color.FromArgb(55, 55, 60) : SystemColors.Control;
+        }
+
+        // ---- Gelismis yazma / otomatik poll / TCP tarama / profiller ----
+        private int CurrentTimeoutMs()
+        {
+            int timeoutMs;
+            if (!int.TryParse(txtTimeout.Text.Trim(), out timeoutMs) || timeoutMs < 100) timeoutMs = 2000;
+            return timeoutMs;
+        }
+
+        private void OnAdvancedWrite(object sender, EventArgs e)
+        {
+            if (Client == null || !Client.IsConnected)
+            {
+                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.Text = "Gelişmiş yazma için önce Bağlan gerekiyor.";
+                return;
+            }
+            using (AdvancedWriteDialog dlg = new AdvancedWriteDialog(Client, chkConvention.Checked, CurrentTimeoutMs(), Log))
+            {
+                dlg.ShowDialog(this);
+                if (dlg.WritePerformed && _lastRead != null) OnRead(this, EventArgs.Empty);
+            }
+        }
+
+        private void OnAutoPoll(object sender, EventArgs e)
+        {
+            if (Client == null || !Client.IsConnected)
+            {
+                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.Text = "Otomatik poll için önce Bağlan gerekiyor.";
+                return;
+            }
+            if (_autoPoll != null && !_autoPoll.IsDisposed)
+            {
+                _autoPoll.Activate();
+                return;
+            }
+            int address, quantity;
+            if (!int.TryParse(txtAddress.Text.Trim(), out address) || address < 0 || address > 65535 ||
+                !int.TryParse(txtQuantity.Text.Trim(), out quantity) || quantity < 1 ||
+                address + quantity > 65536)
+            {
+                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.Text = "Otomatik poll için geçerli adres ve adet girin.";
+                return;
+            }
+            byte fc = SelectedFunction();
+            int timeoutMs = CurrentTimeoutMs();
+            bool convention = chkConvention.Checked;
+            int decodeType = cmbDecode.SelectedIndex;
+            WordOrder order = (WordOrder)cmbWordOrder.SelectedIndex;
+            ModbusClient client = Client;
+            AutoPollForm form = new AutoPollForm(
+                delegate(System.Threading.CancellationToken token)
+                {
+                    client.CancelToken = token;
+                    return client.ReadTolerant(fc, address, quantity, timeoutMs);
+                },
+                fc, address, quantity, decodeType, order, convention,
+                delegate { client.CancelToken = System.Threading.CancellationToken.None; },
+                Log);
+            form.FormClosed += delegate { _autoPoll = null; };
+            _autoPoll = form;
+            form.Show(this);
+        }
+
+        private void OnTcpScan(object sender, EventArgs e)
+        {
+            using (TcpScanDialog dlg = new TcpScanDialog(delegate(TcpScanResult hit)
+            {
+                if (_tcp.IsConnected)
+                {
+                    Log("TCP tarama bulgusu: " + hit.DeviceDescription + " (bağlantı zaten açık)");
+                    return;
+                }
+                cmbMode.SelectedIndex = 0;
+                txtIp.Text = hit.Ip;
+                txtPort.Text = hit.Port.ToString();
+                txtUnit.Text = hit.UnitId.ToString();
+                ApplyMode();
+                Log("TCP tarama bulgusu seçildi: " + hit.DeviceDescription);
+            }))
+            {
+                dlg.ShowDialog(this);
+            }
+        }
+
+        private static string ProfilesPath()
+        {
+            string over = Environment.GetEnvironmentVariable("MODBUSSCAN_PROFILES");
+            if (over != null && over.Trim().Length > 0) return over;
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ModbusScan");
+            return Path.Combine(dir, "profiles.txt");
+        }
+
+        private DeviceProfile CaptureProfile(string name)
+        {
+            DeviceProfile p = new DeviceProfile();
+            p.Name = name;
+            p.Mode = SelectedIsRtu() ? "RS485" : (SelectedIsRtuOverTcp() ? "RTU/TCP" : "TCP");
+            p.Host = txtIp.Text.Trim();
+            int port, baud, fn, addr, qty;
+            int.TryParse(txtPort.Text.Trim(), out port);
+            p.Port = port > 0 ? port : 502;
+            byte unit;
+            if (byte.TryParse(txtUnit.Text.Trim(), out unit)) p.UnitId = unit;
+            p.TimeoutMs = CurrentTimeoutMs();
+            p.ComPort = cmbSerialPort.Text.Trim();
+            if (int.TryParse(cmbBaud.Text.Trim(), out baud) && baud >= 300) p.Baud = baud;
+            p.Parity = cmbParity.Text.Trim();
+            p.Stop = cmbStop.Text.Trim();
+            p.FunctionIndex = cmbFunction.SelectedIndex;
+            if (int.TryParse(txtAddress.Text.Trim(), out addr)) p.Address = addr;
+            else p.Address = 0;
+            if (int.TryParse(txtQuantity.Text.Trim(), out qty) && qty > 0) p.Quantity = qty;
+            p.DecodeIndex = cmbDecode.SelectedIndex;
+            p.WordOrderIndex = cmbWordOrder.SelectedIndex;
+            p.Convention = chkConvention.Checked;
+            return p;
+        }
+
+        private void ApplyProfile(DeviceProfile p)
+        {
+            cmbMode.SelectedIndex = p.Mode == "RS485" ? 1 : (p.Mode == "RTU/TCP" ? 3 : 0);
+            txtIp.Text = p.Host;
+            txtPort.Text = p.Port.ToString(CultureInfo.InvariantCulture);
+            txtUnit.Text = p.UnitId.ToString(CultureInfo.InvariantCulture);
+            txtTimeout.Text = p.TimeoutMs.ToString(CultureInfo.InvariantCulture);
+            if (p.Mode == "RS485")
+            {
+                RefreshPorts();
+                SetComboByText(cmbSerialPort, p.ComPort);
+                SetComboByText(cmbBaud, p.Baud.ToString(CultureInfo.InvariantCulture));
+                SetComboByText(cmbParity, p.Parity);
+                SetComboByText(cmbStop, p.Stop);
+            }
+            if (p.FunctionIndex >= 0 && p.FunctionIndex < cmbFunction.Items.Count) cmbFunction.SelectedIndex = p.FunctionIndex;
+            txtAddress.Text = p.Address.ToString(CultureInfo.InvariantCulture);
+            txtQuantity.Text = p.Quantity.ToString(CultureInfo.InvariantCulture);
+            if (p.DecodeIndex >= 0 && p.DecodeIndex < cmbDecode.Items.Count) cmbDecode.SelectedIndex = p.DecodeIndex;
+            if (p.WordOrderIndex >= 0 && p.WordOrderIndex < cmbWordOrder.Items.Count) cmbWordOrder.SelectedIndex = p.WordOrderIndex;
+            chkConvention.Checked = p.Convention;
+            ApplyMode();
+            UpdateConnectionState(false);
+            SaveSettings();
+        }
+
+        private void OnProfiles(object sender, EventArgs e)
+        {
+            using (ProfilesDialog dlg = new ProfilesDialog(ProfilesPath(), !Client.IsConnected,
+                CaptureProfile, ApplyProfile, Log))
+            {
+                dlg.ShowDialog(this);
+            }
+        }
+
+        private void OnSlaveSimulator(object sender, EventArgs e)
+        {
+            using (SlaveSimulatorForm dlg = new SlaveSimulatorForm(Log))
+            {
+                dlg.ShowDialog(this);
+            }
+        }
+
         private void OnRedisplay(object sender, EventArgs e)
         {
             UpdateDecodeControls();
@@ -2758,8 +3329,11 @@ namespace ModbusScan
             SaveSettings();
             if (updateTimer != null) updateTimer.Stop();
             if (firstCheckTimer != null) firstCheckTimer.Stop();
+            if (_autoPoll != null && !_autoPoll.IsDisposed) _autoPoll.Close();
+            if (_frameMonitor != null && !_frameMonitor.IsDisposed) _frameMonitor.Close();
             _tcp.Close();
             _rtu.Close();
+            _rtuOverTcp.Close();
             _bacnet.Close();
             base.OnFormClosing(e);
         }

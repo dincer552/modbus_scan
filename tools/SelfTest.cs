@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Ports;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using ModbusScan;
 
@@ -32,9 +33,16 @@ internal static class SelfTest
     {
         UpdaterChecks();
         CodecChecks();
+        ExceptionChecks();
+        CsvChecks();
+        ProfileChecks();
         RtuFrameChecks();
         PortLabelChecks();
         RtuStackChecks();
+        RtuOverTcpChecks();
+        PollEngineChecks();
+        TcpScannerChecks();
+        SlaveSimulatorChecks();
 
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
@@ -46,6 +54,8 @@ internal static class SelfTest
 
         using (ModbusTcpClient client = new ModbusTcpClient())
         {
+            List<ModbusFrame> captured = new List<ModbusFrame>();
+            client.FrameCaptured += delegate(ModbusFrame f) { lock (captured) captured.Add(f); };
             client.UnitId = 3;
             client.Connect("127.0.0.1", port, 3000);
 
@@ -88,6 +98,58 @@ internal static class SelfTest
             client.WriteSingleCoil(30, true, 3000);
             Check("FC05 yazma yaniti alindi", true, "");
 
+            bool[] coilValues = new bool[] { true, false, true, true, false, false, false, true, true };
+            client.WriteMultipleCoils(40, coilValues, 3000);
+            Check("FC15 yazma yaniti alindi", true, "");
+            Check("FC15 PackBits LSB-once", ModbusTcpClient.ToHex(ModbusTcpClient.PackBits(coilValues)) == "8D 01",
+                  ModbusTcpClient.ToHex(ModbusTcpClient.PackBits(coilValues)));
+
+            client.MaskWriteRegister(12, 0x00FF, 0x5500, 3000);
+            Check("FC22 yazma yaniti alindi", true, "");
+
+            RegisterRead rw = client.ReadWriteMultipleRegisters(50, 2, 60,
+                new byte[] { 0x11, 0x22, 0x33, 0x44 }, 3000);
+            Check("FC23 okuma sonucu", rw.FunctionCode == 23 && rw.Quantity == 2 &&
+                  rw.Data.Length == 4 && rw.Data[0] == 0xAA && rw.Data[3] == 0xDD,
+                  "len=" + (rw.Data == null ? -1 : rw.Data.Length));
+
+            client.CancelToken = new CancellationToken(true);
+            bool cancelledOk = false;
+            try { client.WriteSingleRegister(7, 1, 3000); }
+            catch (OperationCanceledException) { cancelledOk = true; }
+            client.CancelToken = CancellationToken.None;
+            Check("Iptal edilmis token cihaza istek gondermez", cancelledOk, "iptal istisnasi yok");
+            Check("IPTAL sonrasi istemci calismaya devam eder", client.Read(3, 100, 1, 3000).Data.Length == 2, "okuma basarisiz");
+
+            List<ModbusFrame> framesSnapshot;
+            lock (captured) framesSnapshot = new List<ModbusFrame>(captured);
+            bool sawFc15Tx = false, sawFc22Tx = false, sawFc23Tx = false, sawExceptionRx = false, tidOk = true;
+            for (int fi = 0; fi < framesSnapshot.Count; fi++)
+            {
+                ModbusFrame f = framesSnapshot[fi];
+                if (!f.HasTransactionId || f.Transport != "TCP") tidOk = false;
+                if (f.Bytes == null || f.Bytes.Length < 9) tidOk = false;
+                if (!f.IsTransmit && f.Bytes != null && f.Bytes.Length >= 9 && (f.Bytes[7] & 0x80) != 0) sawExceptionRx = true;
+                if (f.IsTransmit && f.Bytes != null && f.Bytes.Length > 7)
+                {
+                    byte fc = f.Bytes[7];
+                    if (fc == 15) sawFc15Tx = true;
+                    if (fc == 22) sawFc22Tx = true;
+                    if (fc == 23) sawFc23Tx = true;
+                }
+            }
+            Check("Frame monitor TCP TX/RX yakaladi", sawFc15Tx && sawFc22Tx && sawFc23Tx && sawExceptionRx,
+                  "fc15=" + sawFc15Tx + " fc22=" + sawFc22Tx + " fc23=" + sawFc23Tx + " exc=" + sawExceptionRx);
+            Check("Frame monitor TID ve transport dogru", tidOk, "TID/transport eksik");
+            bool tidMatch = false;
+            ModbusFrame lastTx = null;
+            for (int fi = 0; fi < framesSnapshot.Count; fi++)
+            {
+                if (framesSnapshot[fi].IsTransmit) lastTx = framesSnapshot[fi];
+                else if (lastTx != null && framesSnapshot[fi].TransactionId == lastTx.TransactionId) tidMatch = true;
+            }
+            Check("Frame monitor TX/RX ayni TID", tidMatch, "TID eslesmesi yok");
+
             bool echoMismatch = false;
             try { client.WriteSingleRegister(8, 0x1111, 3000); }
             catch (IOException ex) { echoMismatch = ex.Message.Contains("yankisi"); }
@@ -105,6 +167,136 @@ internal static class SelfTest
         _listener.Stop();
         Console.WriteLine("SONUC: " + _failures + " hata");
         return _failures == 0 ? 0 : 1;
+    }
+
+    private static void ExceptionChecks()
+    {
+        Check("Exception 02 standart ad", ModbusException.Name(2) == "ILLEGAL DATA ADDRESS",
+              ModbusException.Name(2));
+        Check("Exception 02 Turkce aciklama", ModbusException.TurkishDescription(2) == "Gecersiz veri adresi",
+              ModbusException.TurkishDescription(2));
+        Check("Exception 01 standart ad", ModbusException.Name(1) == "ILLEGAL FUNCTION", ModbusException.Name(1));
+        Check("Exception 03 standart ad", ModbusException.Name(3) == "ILLEGAL DATA VALUE", ModbusException.Name(3));
+        Check("Exception 04 standart ad", ModbusException.Name(4) == "SERVER DEVICE FAILURE", ModbusException.Name(4));
+        Check("Exception 06 standart ad", ModbusException.Name(6) == "SERVER DEVICE BUSY", ModbusException.Name(6));
+        Check("Exception 11 standart ad",
+              ModbusException.Name(11) == "GATEWAY TARGET DEVICE FAILED TO RESPOND", ModbusException.Name(11));
+        Check("Exception 99 bilinmeyen", ModbusException.Name(99) == "UNKNOWN EXCEPTION", ModbusException.Name(99));
+        ModbusException ex = new ModbusException(3, 2);
+        Check("Exception mesaji ad + Turkce aciklama icerir",
+              ex.Message.Contains("ILLEGAL DATA ADDRESS") && ex.Message.Contains("Gecersiz veri adresi"),
+              ex.Message);
+        Check("ShortReason standart ad + aciklama", ModbusClient.ShortReason(ex).Contains("ILLEGAL DATA ADDRESS") &&
+              ModbusClient.ShortReason(ex).Contains("Gecersiz veri adresi"), ModbusClient.ShortReason(ex));
+    }
+
+    private static void CsvChecks()
+    {
+        RegisterRead read = new RegisterRead();
+        read.FunctionCode = 3;
+        read.StartAddress = 6;
+        read.Quantity = 3;
+        read.BytesPerItem = 2;
+        read.Data = new byte[] { 0x03, 0x09, 0xFF, 0xFE, 0x00, 0x00 };
+        read.ItemErrors = new string[] { null, "ilegal hata 02 · ILLEGAL DATA ADDRESS (Gecersiz veri adresi)", null };
+        Dictionary<string, string> defs = new Dictionary<string, string>();
+        defs["3:6"] = "sicaklik, set";
+        defs["3:8"] = "alarm \"A\"";
+
+        string csv = CsvExporter.BuildReadCsv(read, true, 0, WordOrder.ABCD, "TCP", "127.0.0.1:502",
+            new DateTime(2026, 12, 24, 10, 11, 12, 345), defs);
+        string[] lines = csv.Split(new string[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+        Check("CSV read baslik", lines[0] == CsvExporter.ReadHeader, lines[0]);
+        Check("CSV read satir sayisi", lines.Length == 4, "satir=" + lines.Length);
+        Check("CSV read zaman damgasi", lines[1].StartsWith("2026-12-24 10:11:12.345,TCP,127.0.0.1:502,03,40007,6,777,03 09,"),
+              lines[1]);
+        Check("CSV read tirnakli tanim", lines[1].Contains("\"sicaklik, set\""), lines[1]);
+        Check("CSV read hata alani", lines[2].Contains(",,ilegal hata 02") && lines[2].Split(',')[6] == "",
+              lines[2]);
+        Check("CSV read kacisli tirnak", lines[3].Contains("\"alarm \"\"A\"\"\""), lines[3]);
+
+        List<string[]> scanRows = new List<string[]>();
+        scanRows.Add(new string[] { "ID 1", "", "--- cihaz bulundu (1.) ---", "" });
+        scanRows.Add(new string[] { "ID 2", "10", "5", "tanim" });
+        string scanCsv = CsvExporter.BuildScanCsv(scanRows, "RS485", "COM3 9600 8N1", new DateTime(2026, 1, 2, 3, 4, 5, 6));
+        string[] scanLines = scanCsv.Split(new string[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+        Check("CSV scan baslik", scanLines[0] == CsvExporter.ScanHeader, scanLines[0]);
+        Check("CSV scan satirlari", scanLines.Length == 3 && scanLines[2] == "2026-01-02 03:04:05.006,RS485,COM3 9600 8N1,ID 2,10,5,tanim",
+              scanLines.Length > 2 ? scanLines[2] : "eksik");
+
+        string defCsv = CsvExporter.BuildDefinitionsCsv(defs);
+        int imported;
+        Dictionary<string, string> parsed = CsvExporter.ParseDefinitionsCsv(defCsv, out imported);
+        Check("CSV tanim export/import sayisi", imported == 2, "imported=" + imported);
+        string v;
+        Check("CSV tanim import degerleri", parsed.TryGetValue("3:6", out v) && v == "sicaklik, set" &&
+              parsed.TryGetValue("3:8", out v) && v == "alarm \"A\"", "degerler bozuk");
+
+        string temp = Path.Combine(Path.GetTempPath(), "modbus_csv_test_" + Guid.NewGuid().ToString("N") + ".csv");
+        try
+        {
+            CsvExporter.WriteFile(temp, csv);
+            byte[] raw = File.ReadAllBytes(temp);
+            Check("CSV dosyasi UTF-8 BOM", raw.Length > 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF,
+                  "BOM yok");
+            Check("CSV dosyasi Turkce karakter", File.ReadAllText(temp, Encoding.UTF8).Contains("Geçersiz") == false &&
+                  File.ReadAllText(temp, Encoding.UTF8).Contains("siy") == false &&
+                  File.ReadAllText(temp, Encoding.UTF8).Contains("sicaklik"), "icerik bozuk");
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { }
+        }
+
+        RegisterRead bits = new RegisterRead();
+        bits.FunctionCode = 1;
+        bits.StartAddress = 0;
+        bits.Quantity = 3;
+        bits.BytesPerItem = 1;
+        bits.Data = new byte[] { 0x05 };
+        Check("CSV bit formatlama", CsvExporter.FormatItem(bits, 0, 0, WordOrder.ABCD) == "1" &&
+              CsvExporter.FormatItem(bits, 1, 0, WordOrder.ABCD) == "0" &&
+              CsvExporter.FormatItem(bits, 2, 0, WordOrder.ABCD) == "1" &&
+              CsvExporter.RawHexOfItem(bits, 2) == "01", "bit degerleri yanlis");
+        Check("CSV hex formatlama", CsvExporter.FormatItem(read, 0, 2, WordOrder.ABCD) == "0x0309",
+              CsvExporter.FormatItem(read, 0, 2, WordOrder.ABCD));
+        RegisterRead fread = new RegisterRead();
+        fread.FunctionCode = 3; fread.StartAddress = 0; fread.Quantity = 2; fread.BytesPerItem = 2;
+        fread.Data = new byte[] { 0x40, 0x20, 0x00, 0x00 };
+        Check("CSV float formatlama", CsvExporter.FormatItem(fread, 0, 3, WordOrder.ABCD) == "2.500000",
+              CsvExporter.FormatItem(fread, 0, 3, WordOrder.ABCD));
+    }
+
+    private static void ProfileChecks()
+    {
+        List<DeviceProfile> list = new List<DeviceProfile>();
+        DeviceProfile a = new DeviceProfile();
+        a.Name = "Hat 1"; a.Mode = "TCP"; a.Host = "10.0.0.5"; a.Port = 1502; a.UnitId = 7;
+        a.TimeoutMs = 1500; a.FunctionIndex = 2; a.Address = 10; a.Quantity = 2; a.DecodeIndex = 3;
+        a.WordOrderIndex = 1; a.Convention = false;
+        list.Add(a);
+        DeviceProfile b = new DeviceProfile();
+        b.Name = "Fan"; b.Mode = "RS485"; b.ComPort = "COM3"; b.Baud = 19200; b.Parity = "Çift"; b.Stop = "2";
+        list.Add(b);
+        string serialized = DeviceProfileStore.Serialize(list);
+        List<DeviceProfile> back = DeviceProfileStore.Parse(serialized);
+        Check("Profil roundtrip sayisi", back.Count == 2, "count=" + back.Count);
+        Check("Profil roundtrip TCP alanlari", back.Count > 0 && back[0].Name == "Hat 1" && back[0].Host == "10.0.0.5" &&
+              back[0].Port == 1502 && back[0].UnitId == 7 && back[0].DecodeIndex == 3 && !back[0].Convention,
+              back.Count > 0 ? back[0].ToLine() : "bos");
+        Check("Profil roundtrip RS485 alanlari", back.Count > 1 && back[1].Mode == "RS485" && back[1].ComPort == "COM3" &&
+              back[1].Baud == 19200 && back[1].Parity == "Çift" && back[1].Stop == "2",
+              back.Count > 1 ? back[1].ToLine() : "bos");
+        string path = Path.Combine(Path.GetTempPath(), "modbus_profile_test_" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            DeviceProfileStore.Save(path, list);
+            Check("Profil dosyaya kaydedilip yuklendi", DeviceProfileStore.Load(path).Count == 2, "load basarisiz");
+        }
+        finally
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { }
+        }
     }
 
     /// <summary>Kodlama yardimcilari ve adres gosterimi — aga/sokete ihtiyaci yok.</summary>
@@ -266,6 +458,35 @@ internal static class SelfTest
             client.WriteSingleCoil(30, true, 3000);
             Check("RTU FC05 ACIK cercevesi", io.LastRequest.StartsWith("01 05 00 1E FF 00"), io.LastRequest);
 
+            List<ModbusFrame> rtuFrames = new List<ModbusFrame>();
+            client.FrameCaptured += delegate(ModbusFrame f) { lock (rtuFrames) rtuFrames.Add(f); };
+            bool[] rtuCoils = new bool[] { true, false, true, true, false, false, false, true, true };
+            client.WriteMultipleCoils(48, rtuCoils, 3000);
+            Check("RTU FC15 cercevesi", io.LastRequest.StartsWith("01 0F 00 30 00 09 02 8D 01"), io.LastRequest);
+            client.MaskWriteRegister(12, 0x00FF, 0x5500, 3000);
+            Check("RTU FC22 cercevesi", io.LastRequest.StartsWith("01 16 00 0C 00 FF 55 00"), io.LastRequest);
+            RegisterRead rtuRw = client.ReadWriteMultipleRegisters(50, 2, 60, new byte[] { 0x11, 0x22, 0x33, 0x44 }, 3000);
+            Check("RTU FC23 cercevesi", io.LastRequest.StartsWith("01 17 00 32 00 02 00 3C 00 02 04 11 22 33 44"), io.LastRequest);
+            Check("RTU FC23 yaniti", rtuRw.Data.Length == 4 && rtuRw.Data[0] == 0xAA && rtuRw.Data[3] == 0xDD,
+                  "len=" + rtuRw.Data.Length);
+            bool rtuFramesOk = false;
+            lock (rtuFrames)
+            {
+                bool tx15 = false, rx15 = false, rx22 = false, rx23 = false, crcOk = true;
+                for (int fi = 0; fi < rtuFrames.Count; fi++)
+                {
+                    ModbusFrame f = rtuFrames[fi];
+                    if (f.Transport != "RTU" || !f.HasCrc) crcOk = false;
+                    if (f.IsTransmit && f.Bytes.Length > 1 && f.Bytes[1] == 15) tx15 = true;
+                    if (!f.IsTransmit && f.Bytes.Length > 1 && f.Bytes[1] == 15) rx15 = true;
+                    if (!f.IsTransmit && f.Bytes.Length > 1 && f.Bytes[1] == 22) rx22 = true;
+                    if (!f.IsTransmit && f.Bytes.Length > 1 && f.Bytes[1] == 23) rx23 = true;
+                    if (f.HasCrc && f.CrcValid != ModbusRtuClient.HasValidCrc(f.Bytes)) crcOk = false;
+                }
+                rtuFramesOk = tx15 && rx15 && rx22 && rx23 && crcOk;
+            }
+            Check("RTU frame monitor TX/RX + CRC bilgisi", rtuFramesOk, "frame bilgisi eksik");
+
             bool echoMismatch = false;
             try { client.WriteSingleRegister(8, 0x1111, 3000); }
             catch (IOException ex) { echoMismatch = ex.Message.Contains("yankisi"); }
@@ -281,6 +502,16 @@ internal static class SelfTest
             try { client.Read(3, 100, 5, 3000); }
             catch (IOException ex) { crcError = ex.Message.Contains("CRC"); }
             Check("RTU CRC hatasi yakalandi", crcError, "bozuk CRC fark edilmedi");
+            bool badCrcCaptured = false;
+            lock (rtuFrames)
+            {
+                for (int fi = rtuFrames.Count - 1; fi >= 0; fi--)
+                {
+                    if (!rtuFrames[fi].IsTransmit && rtuFrames[fi].HasCrc && !rtuFrames[fi].CrcValid)
+                    { badCrcCaptured = true; break; }
+                }
+            }
+            Check("RTU bozuk CRC frame monitorunde HATALI isaretli", badCrcCaptured, "bozuk frame yakalanmadi");
 
             io.CorruptNext = 2;
             bool unitMismatch = false;
@@ -368,6 +599,261 @@ internal static class SelfTest
             client.Close();
             Check("RTU kapatma sonrasi IsConnected false", !client.IsConnected, "IsConnected hala true");
         }
+    }
+
+    private static void SlaveSimulatorChecks()
+    {
+        using (ModbusSlaveSimulator sim = new ModbusSlaveSimulator())
+        {
+            sim.Start(0, 7);
+            Check("Simülatör rastgele portta açıldı", sim.Port > 0 && sim.IsRunning, "port=" + sim.Port);
+            int logged = 0;
+            sim.RequestLogged += delegate(string line) { Interlocked.Increment(ref logged); };
+            using (ModbusTcpClient client = new ModbusTcpClient())
+            {
+                client.UnitId = 7;
+                client.Connect("127.0.0.1", sim.Port, 3000);
+                client.WriteMultipleRegisters(10, new byte[] { 0x12, 0x34, 0x56, 0x78 }, 3000);
+                RegisterRead r = client.Read(3, 10, 2, 3000);
+                Check("Simülatör FC16→FC03", ModbusTcpClient.UInt16(r.Data, 0) == 0x1234 &&
+                      ModbusTcpClient.UInt16(r.Data, 2) == 0x5678, "veri hatali");
+
+                client.WriteMultipleCoils(20, new bool[] { true, false, true, true }, 3000);
+                RegisterRead c = client.Read(1, 20, 4, 3000);
+                Check("Simülatör FC15→FC01", (c.Data[0] & 0x0F) == 0x0D, "coil=0x" + c.Data[0].ToString("X2"));
+
+                client.WriteSingleCoil(30, true, 3000);
+                Check("Simülatör FC05", (client.Read(1, 30, 1, 3000).Data[0] & 1) == 1, "coil 30 kapali");
+                client.WriteSingleRegister(14, 4321, 3000);
+                Check("Simülatör FC06", ModbusTcpClient.UInt16(client.Read(3, 14, 1, 3000).Data, 0) == 4321, "reg 14 hatali");
+
+                client.MaskWriteRegister(10, 0x0F00, 0x0088, 3000);
+                int reg10 = ModbusTcpClient.UInt16(client.Read(3, 10, 1, 3000).Data, 0);
+                Check("Simülatör FC22", reg10 == 0x0288, "reg10=0x" + reg10.ToString("X4"));
+
+                RegisterRead rw = client.ReadWriteMultipleRegisters(10, 2, 12, new byte[] { 0xAA, 0xBB, 0xCC, 0xDD }, 3000);
+                Check("Simülatör FC23 okuma", ModbusTcpClient.UInt16(rw.Data, 0) == 0x0288 &&
+                      ModbusTcpClient.UInt16(rw.Data, 2) == 0x5678, "okunan hatali");
+                RegisterRead wr = client.Read(3, 12, 2, 3000);
+                Check("Simülatör FC23 yazma", ModbusTcpClient.UInt16(wr.Data, 0) == 0xAABB &&
+                      ModbusTcpClient.UInt16(wr.Data, 2) == 0xCCDD, "yazilan hatali");
+
+                client.Close();
+            }
+            Check("Simülatör istek sayaci ve olayi", sim.RequestCount == 12 && logged == 12,
+                  "count=" + sim.RequestCount + " logged=" + logged);
+            byte[] ex1 = sim.ProcessRequest(new byte[] { 0x2B, 0x0E });
+            Check("Simülatör bilinmeyen FC exception 01", ex1.Length == 2 && ex1[0] == 0xAB && ex1[1] == 1, "ex1 yok");
+            byte[] ex2 = sim.ProcessRequest(new byte[] { 3, 0xFF, 0xFF, 0, 2 });
+            Check("Simülatör adres asimi exception 02", ex2.Length == 2 && ex2[0] == 0x83 && ex2[1] == 2, "ex2 yok");
+            byte[] ex3 = sim.ProcessRequest(new byte[] { 3, 0, 0, 0, 0 });
+            Check("Simülatör gecersiz adet exception 03", ex3.Length == 2 && ex3[0] == 0x83 && ex3[1] == 3, "ex3 yok");
+            sim.Stop();
+            Check("Simülatör durduruldu", !sim.IsRunning, "hala calisiyor");
+        }
+    }
+
+    private static void RtuOverTcpChecks()
+    {
+        TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Thread server = new Thread(delegate()
+        {
+            try
+            {
+                using (TcpClient peer = listener.AcceptTcpClient())
+                using (NetworkStream s = peer.GetStream())
+                {
+                    byte[] req = ReadBytes(s, 8);
+                    Check("RTU/TCP istek cercevesi", ModbusRtuClient.HasValidCrc(req) && req[0] == 1 && req[1] == 3,
+                          ModbusRtuClient.ToHex(req));
+                    byte[] pdu = new byte[] { 3, 10, 0x00, 0x01, 0x00, 0x02, 0x40, 0x20, 0x00, 0x00, 0x80, 0x00 };
+                    byte[] resp = ModbusRtuClient.BuildFrame(1, pdu);
+                    s.Write(resp, 0, resp.Length);
+                    s.Flush();
+                    Thread.Sleep(200);
+                }
+            }
+            catch (Exception ex)
+            {
+                Check("RTU/TCP sunucu dongusu", false, ex.Message);
+            }
+        });
+        server.IsBackground = true;
+        server.Start();
+        using (ModbusRtuOverTcpClient client = new ModbusRtuOverTcpClient())
+        {
+            List<ModbusFrame> frames = new List<ModbusFrame>();
+            client.FrameCaptured += delegate(ModbusFrame f) { lock (frames) frames.Add(f); };
+            client.UnitId = 1;
+            client.Connect("127.0.0.1", port, 3000);
+            Check("RTU/TCP Description", client.Description.Contains("RTU/TCP"), client.Description);
+            RegisterRead r = client.Read(3, 0, 5, 3000);
+            Check("RTU/TCP FC03 veri", r.Data.Length == 10 && ModbusTcpClient.UInt16(r.Data, 0) == 1 &&
+                  ModbusTcpClient.Float32(r.Data, 4, WordOrder.ABCD) == 2.5f, "veri hatali");
+            bool txOk = false, rxOk = false;
+            lock (frames)
+            {
+                for (int i = 0; i < frames.Count; i++)
+                {
+                    if (frames[i].Transport != "RTU-over-TCP" || !frames[i].HasCrc || !frames[i].CrcValid) continue;
+                    if (frames[i].IsTransmit) txOk = true; else rxOk = true;
+                }
+            }
+            Check("RTU/TCP frame monitor transport ve CRC", txOk && rxOk, "frame yok");
+            client.Close();
+            Check("RTU/TCP kapatma", !client.IsConnected, "hala acik");
+        }
+        listener.Stop();
+    }
+
+    private static void PollEngineChecks()
+    {
+        int active = 0, maxActive = 0;
+        object gate = new object();
+        int calls = 0;
+        PollEngine engine = new PollEngine(delegate()
+        {
+            lock (gate)
+            {
+                active++;
+                if (active > maxActive) maxActive = active;
+                calls++;
+            }
+            Thread.Sleep(15);
+            lock (gate) { active--; }
+            if (calls == 2 || calls == 3) throw new InvalidOperationException("test hatasi");
+            RegisterRead r = new RegisterRead();
+            r.FunctionCode = 3; r.StartAddress = 0; r.Quantity = 1; r.BytesPerItem = 2; r.Data = new byte[] { 0, 1 };
+            return r;
+        }, 20, 2);
+        int results = 0, errors = 0;
+        string stopReason = null;
+        ManualResetEvent done = new ManualResetEvent(false);
+        engine.Polled += delegate(PollResult r)
+        {
+            Interlocked.Increment(ref results);
+            if (r.Error != null) Interlocked.Increment(ref errors);
+        };
+        engine.Stopped += delegate(string reason) { stopReason = reason; done.Set(); };
+        Check("PollEngine baslatildi", engine.Start() && !engine.Start(), "ikinci start engellenmedi");
+        bool finished = done.WaitOne(3000);
+        Check("PollEngine ardisik 2 hatada durdu", finished && stopReason != null && stopReason.Contains("Ardisik 2"),
+              "finished=" + finished + " reason=" + stopReason);
+        Check("PollEngine cakismasiz tek thread", maxActive <= 1, "maxActive=" + maxActive);
+        Check("PollEngine tur sayaci", results == 3 && errors == 2 && engine.Iterations == 3, "results=" + results + " errors=" + errors);
+        Check("PollEngine durunca IsRunning false", !engine.IsRunning, "hala calisiyor");
+
+        int count = 0;
+        ManualResetEvent stopped = new ManualResetEvent(false);
+        PollEngine engine2 = new PollEngine(delegate()
+        {
+            Interlocked.Increment(ref count);
+            RegisterRead r = new RegisterRead();
+            r.FunctionCode = 3; r.StartAddress = 0; r.Quantity = 1; r.BytesPerItem = 2; r.Data = new byte[] { 0, 1 };
+            return r;
+        }, 10, 0);
+        string reason2 = null;
+        engine2.Stopped += delegate(string reason) { reason2 = reason; stopped.Set(); };
+        engine2.Start();
+        Thread.Sleep(60);
+        engine2.Stop();
+        bool stoppedOk = engine2.WaitForStop(2000);
+        stopped.WaitOne(1000);
+        Check("PollEngine kullanici durdurmasi", stoppedOk && !engine2.IsRunning && count >= 1 &&
+              reason2 == "Kullanici durdurdu", "count=" + count + " reason=" + reason2);
+    }
+
+    private static void TcpScannerChecks()
+    {
+        try { TcpScanner.ExpandIps("10.0.0.2", "10.0.0.1"); Check("Scanner ters IP reddi", false, "istisna yok"); }
+        catch (ArgumentException) { Check("Scanner ters IP reddi", true, ""); }
+        try { TcpScanner.ExpandIps("bad", "10.0.0.1"); Check("Scanner gecersiz IP reddi", false, "istisna yok"); }
+        catch (ArgumentException) { Check("Scanner gecersiz IP reddi", true, ""); }
+        List<string> ips = TcpScanner.ExpandIps("192.168.1.1", "192.168.1.3");
+        Check("Scanner IP araligi", ips.Count == 3 && ips[2] == "192.168.1.3", "count=" + ips.Count);
+        try { TcpScanner.ExpandPorts(0, 10); Check("Scanner gecersiz port reddi", false, "istisna yok"); }
+        catch (ArgumentException) { Check("Scanner gecersiz port reddi", true, ""); }
+
+        TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        volatile_bool stop = new volatile_bool();
+        Thread server = new Thread(delegate()
+        {
+            while (!stop.Value)
+            {
+                try
+                {
+                    if (!listener.Pending()) { Thread.Sleep(5); continue; }
+                    TcpClient peer = listener.AcceptTcpClient();
+                    ThreadPool.QueueUserWorkItem(delegate(object state)
+                    {
+                        try
+                        {
+                            using (TcpClient c = (TcpClient)state)
+                            using (NetworkStream s = c.GetStream())
+                            {
+                                s.ReadTimeout = 1000;
+                                byte[] head = ReadBytes(s, 7);
+                                int len = (head[4] << 8) | head[5];
+                                byte[] pdu = ReadBytes(s, len - 1);
+                                byte unit = head[6];
+                                byte[] respPdu = new byte[] { (byte)(pdu[0] | 0x80), 0x02 };
+                                byte[] frame = new byte[7 + respPdu.Length];
+                                frame[0] = head[0]; frame[1] = head[1]; frame[2] = 0; frame[3] = 0;
+                                int rlen = respPdu.Length + 1;
+                                frame[4] = (byte)((rlen >> 8) & 0xFF); frame[5] = (byte)(rlen & 0xFF); frame[6] = unit;
+                                Array.Copy(respPdu, 0, frame, 7, respPdu.Length);
+                                s.Write(frame, 0, frame.Length);
+                                s.Flush();
+                            }
+                        }
+                        catch (Exception) { }
+                    }, peer);
+                }
+                catch (Exception) { break; }
+            }
+        });
+        server.IsBackground = true;
+        server.Start();
+        try
+        {
+            TcpScanOptions opt = new TcpScanOptions();
+            opt.StartIp = "127.0.0.1"; opt.EndIp = "127.0.0.1";
+            opt.PortStart = port; opt.PortEnd = port;
+            opt.UnitStart = 1; opt.UnitEnd = 2; opt.TimeoutMs = 1000; opt.DelayMs = 0;
+            List<TcpScanResult> found = TcpScanner.Scan(opt, null, null, CancellationToken.None);
+            Check("TCP scanner 2 cihaz buldu", found.Count == 2 && found[0].UnitId == 1 && found[1].UnitId == 2 &&
+                  found[0].Port == port, "found=" + found.Count);
+            Check("TCP scanner cihaz aciklamasi", found.Count > 0 && found[0].DeviceDescription.Contains("127.0.0.1:" + port),
+                  found.Count > 0 ? found[0].DeviceDescription : "");
+
+            CancellationTokenSource pre = new CancellationTokenSource();
+            pre.Cancel();
+            List<TcpScanResult> cancelled = TcpScanner.Scan(opt, null, null, pre.Token);
+            Check("TCP scanner on-iptal bos doner", cancelled.Count == 0, "count=" + cancelled.Count);
+
+            DateTime t0 = DateTime.Now;
+            TcpScanOptions slow = new TcpScanOptions();
+            slow.StartIp = "127.0.0.1"; slow.EndIp = "127.0.0.1";
+            slow.PortStart = port; slow.PortEnd = port;
+            slow.UnitStart = 1; slow.UnitEnd = 2; slow.TimeoutMs = 1000; slow.DelayMs = 80;
+            TcpScanner.Scan(slow, null, null, CancellationToken.None);
+            int elapsed = (int)(DateTime.Now - t0).TotalMilliseconds;
+            Check("TCP scanner rate-limit gecikmesi uygulandi", elapsed >= 120, "elapsed=" + elapsed);
+        }
+        finally
+        {
+            stop.Value = true;
+            try { listener.Stop(); } catch (Exception) { }
+        }
+    }
+
+    private sealed class volatile_bool
+    {
+        public volatile bool Value;
     }
 
     /// <summary>
@@ -504,7 +990,9 @@ internal static class SelfTest
         if (fc == 2) return ModbusRtuClient.BuildFrame(unit, new byte[] { 2, 1, 0x05 });
         if (fc == 4) return ModbusRtuClient.BuildFrame(unit, new byte[] { 4, 6, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03 });  // 4 kayıt istendi, 3 geldi
         if (fc == 6 && address == 8) return ModbusRtuClient.BuildFrame(unit, new byte[] { 6, frame[2], frame[3], 0x22, 0x22 });
-        if (fc == 5 || fc == 6 || fc == 16)
+        if (fc == 23) return ModbusRtuClient.BuildFrame(unit, new byte[] { 23, 4, 0xAA, 0xBB, 0xCC, 0xDD });
+        if (fc == 22) return ModbusRtuClient.BuildFrame(unit, new byte[] { 22, frame[2], frame[3], frame[4], frame[5], frame[6], frame[7] });
+        if (fc == 5 || fc == 6 || fc == 15 || fc == 16)
             return ModbusRtuClient.BuildFrame(unit, new byte[] { fc, frame[2], frame[3], frame[4], frame[5] });
 
         return null;
@@ -705,6 +1193,33 @@ internal static class SelfTest
                 Check("Istek FC05 ACIK 0xFF00", ((pdu[3] << 8) | pdu[4]) == 0xFF00,
                       "val=0x" + ((pdu[3] << 8) | pdu[4]).ToString("X4"));
                 Send(s, 3, new byte[] { 5, pdu[1], pdu[2], 0xFF, 0x00 });
+
+                pdu = NextRequest(s);
+                Check("Istek FC15", pdu[0] == 15, "fc=" + pdu[0]);
+                Check("Istek FC15 adresi 40 / adet 9 / bc 2",
+                      ((pdu[1] << 8) | pdu[2]) == 40 && ((pdu[3] << 8) | pdu[4]) == 9 && pdu[5] == 2,
+                      "hdr=" + ModbusTcpClient.ToHex(new byte[] { pdu[1], pdu[2], pdu[3], pdu[4], pdu[5] }));
+                Check("Istek FC15 verisi 8D 01", pdu[6] == 0x8D && pdu[7] == 0x01,
+                      "data=" + ModbusTcpClient.ToHex(new byte[] { pdu[6], pdu[7] }));
+                Send(s, 3, new byte[] { 15, pdu[1], pdu[2], pdu[3], pdu[4] });
+
+                pdu = NextRequest(s);
+                Check("Istek FC22", pdu[0] == 22 && ((pdu[1] << 8) | pdu[2]) == 12 &&
+                      ((pdu[3] << 8) | pdu[4]) == 0x00FF && ((pdu[5] << 8) | pdu[6]) == 0x5500,
+                      "pdu=" + ModbusTcpClient.ToHex(pdu));
+                Send(s, 3, new byte[] { 22, pdu[1], pdu[2], pdu[3], pdu[4], pdu[5], pdu[6] });
+
+                pdu = NextRequest(s);
+                Check("Istek FC23", pdu[0] == 23 && ((pdu[1] << 8) | pdu[2]) == 50 &&
+                      ((pdu[3] << 8) | pdu[4]) == 2 && ((pdu[5] << 8) | pdu[6]) == 60 &&
+                      ((pdu[7] << 8) | pdu[8]) == 2 && pdu[9] == 4 &&
+                      pdu[10] == 0x11 && pdu[11] == 0x22 && pdu[12] == 0x33 && pdu[13] == 0x44,
+                      "pdu=" + ModbusTcpClient.ToHex(pdu));
+                Send(s, 3, new byte[] { 23, 4, 0xAA, 0xBB, 0xCC, 0xDD });
+
+                pdu = NextRequest(s);
+                Check("Istek FC03 (iptal sonrasi)", pdu[0] == 3, "fc=" + pdu[0]);
+                Send(s, 3, new byte[] { 3, 2, 0x12, 0x34 });
 
                 pdu = NextRequest(s);
                 Check("Istek FC06 (kotu yanki senaryosu)", pdu[0] == 6 && pdu[3] == 0x11,
