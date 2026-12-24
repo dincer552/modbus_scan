@@ -11,6 +11,8 @@ Adresi olmayan (ilegal) kayıtlar okumayı bozmaz: hücre hatasıyla işaretleni
 **Ayar kalıcılığı**: son girilen IP/port/ünite, COM/baud/parite, fonksiyon/adres/adet ve çözümleme seçimleri `%APPDATA%\ModbusScan\settings.txt` dosyasına kaydedilir; program yeniden açıldığında geri gelir.
 **EBM fan adresleme**: ebm-papst fanlar için ayrı panel — %25 start ile gözle teyit, ardından fan adresini (D100) ve ilgili registerları kaydedip işlemi bitirir.
 
+> **v0.37.0 güncellemesi (gerçek durum):** Bu sürümde FC15/FC22/FC23, otomatik poll, TX/RX çerçeve monitörü, CSV dışa aktarma, TCP IP/port/Unit ID taraması, RTU-over-TCP, yazma sonrası geri okuma doğrulaması, cihaz profilleri, adres haritası CSV import/export + şablon, trend grafiği, dosyaya loglama, koyu tema ve Modbus TCP slave simülatörü eklendi. **Ancak** yukarıdaki "segment planı" ve "EBM fan adresleme" özellikleri `main` geçmişindeki önceki commit'lerde koddan çıkarılmıştır (`4b7b174`, `37ff6a1`, `6e1af72`); v0.37.0 kaynak kodunda EBM paneli veya `scanplan.txt` segment planı yoktur ve bu sürümde geri eklenmemiştir. Tarama paneli yalnızca ID aralığı + RS485 baud/parite/stop kombinasyon taraması yapar. `tools/GuiTest.ps1` kaldırılan kontrollere başvurduğu için eskidir ve CI'da koşmaz; CI `SelfTest.exe` (255 kontrol) + `BacNetSelfTest.exe` (25 kontrol) çalıştırır. İngilizce arayüz, çoklu eşzamanlı bağlantı ve .NET 8 geçişi yapılmadı.
+
 ## İndir
 
 Releases sayfasındaki `ModbusScan-vX.Y.Z.exe` dosyasını indirip çift tıklaman yeterli:
@@ -138,6 +140,20 @@ Okuma kutusunun altındaki **EBM Adresleme** düğmesi paneli açar. Akış, ebm
 
 Notlar: EBM fanlar **RS485 (RTU)** üzerinden adreslenir; TCP modunda denenebilir ama gerçek fan beklenmez. Fanın EEPROM ömrü için D001'i sürekli yazmaktan kaçın (dokümanda ~100.000 yazma sınırı uyarısı vardır). EBM telegram sınırı nedeniyle okumalar tek register yapılır. Panelden **FC04 53270 sıcaklık** kaydı okunabilir. **Yazma işlemleri yalnızca senin başlattığın bağlantıya gider**; testler sahte sunucuya karşı koşar.
 
+## v0.37.0 yeni araçlar (kısa kullanım)
+
+- **Alt araç çubuğu** (Tarama düğmesinin yanında): `FC15/22/23` gelişmiş yazma, `Oto Poll`, `Monitör`, `CSV`, `TCP Tara`, `Profil`. Tamamı ayrıca pencereye sağ tık menüsünde ve `...` uygulama menüsündedir.
+- **FC15 / FC22 / FC23**: `FC15/22/23` düğmesi bağlantı açıkken gelişmiş yazma diyaloğunu açar. FC15 çoklu coil (virgülle `1,0,1` veya aralık), FC22 mask write (AND/OR maske 0x..), FC23 read/write multiple registers. Her yazma öncesi onay ve sonrası geri okuma karşılaştırması vardır (`doğrulandı` / `DOĞRULANAMADI`).
+- **Oto Poll**: geçerli fonksiyon/adres/adet/çözümleme seçimiyle periyodik okuma yapar; aralık ms ve ardışık hata sınırı girilir. Canlı tablo, seçili satır için trend grafiği (son 120 nokta), CSV geçmişi kaydetme ve isteğe bağlı dosyaya CSV loglama vardır. Poll tek arka plan iş parçacığında çalışır, önceki tur bitmeden yenisi başlamaz; Durdur iptal eder.
+- **Monitör**: tüm TCP/RTU/RTU-over-TCP istek ve yanıtlarının ham HEX çerçevelerini zaman damgası, yön (TX/RX), taşıma, Unit ID, TCP transaction ID veya RTU CRC doğrulaması ile listeler; yön/hata/arama filtresi, temizleme ve UTF-8 log kaydetme (son 5000 çerçeve).
+- **CSV**: okuma tablosu, tarama sonuçları, adres haritası (tanım) dışa/içe aktarma ve örnek şablon (`Function,Address,Definition`). Dosyalar UTF-8 BOM + CRLF ile Excel uyumludur; okuma/tarama CSV'lerinde zaman damgası ve hata alanı bulunur.
+- **TCP Tara**: IPv4 başlangıç–bitiş, port aralığı, Unit ID aralığı (1..255), zaman aşımı ve cihazlar arası bekleme (rate-limit) ile FC03/04/01/02 probe taraması; ilerleme, Durdur ve bulunan cihazı ana pencereye aktarma.
+- **Profil**: bağlantı + okuma ayarlarını adlandırıp `%APPDATA%\ModbusScan\profiles.txt` dosyasına kaydeder, yükler, siler (`MODBUSSCAN_PROFILES` ortam değişkeniyle yol değiştirilebilir).
+- **RTU/TCP**: bağlantı modu kutusunda dördüncü seçenek; TCP socket üzerinden RTU ADU + CRC taşır (gateway uyumlu).
+- **Modbus Slave simülatörü**: sağ tık menüsünden açılır; seçilen port ve Unit ID ile TCP slave dinler, FC01/02/03/04/05/06/15/16/22/23 destekler, arayüzden holding/input/coil/discrete değeri ayarlanır ve istekleri loglar.
+- **Koyu tema**: sağ tık menüsündeki `Koyu tema` ana pencereyi koyulaştırır ve `settings.txt` içinde `theme=dark` olarak saklanır.
+- **Standart exception mesajları**: `ILLEGAL FUNCTION`, `ILLEGAL DATA ADDRESS`, `ILLEGAL DATA VALUE`, `SLAVE DEVICE FAILURE` gibi standart adlar + Türkçe açıklama log ve hücre ipuçlarında görünür.
+
 ## Hücreye çift tıkla → yaz
 
 Okuma tablosundaki bir **Değer** hücresine çift tıklayınca yazma penceresi açılır. Pencere, o satırın gerçek PDU adresini ve okunan ham baytları temel alır; bağlantı kopuksa veya henüz okuma yoksa açılmaz. Cihaz **RS485**'e bağlıysa yazma aynen çalışır: tek fark, çerçevenin MBAP yerine CRC16 ile taşınmasıdır.
@@ -248,10 +264,17 @@ Yayinlanan EXE'nin adi `ModbusScan-vX.Y.Z.exe` olur. Uygulamanin guncelleyicisi 
 
 | Yol | Açıklama |
 | --- | --- |
-| `src/ModbusTcp.cs` | `ModbusClient` tabanı (PDU kurma, okuma/yazma FC01–FC06/FC16, `Read` + kayıt kayıt düşen `ReadTolerant`, veri çözme ve kodlama: hex, uint, int, float, kelime sırası) + TCP MBAP taşıması |
-| `src/ModbusRtu.cs` | RS485/seri taşıması: SerialPort açma, COM listesi ve `Win32_PnPEntity` sürücü açıklamaları, `birim id + PDU + CRC16` çerçeveleme, yanıt uzunluğunu byte count'tan çözme, zaman aşımı ve yarım çerçeve temizliği |
+| `src/ModbusTcp.cs` | `ModbusClient` tabanı (PDU kurma, okuma/yazma FC01–FC06/FC16/FC15/FC22/FC23, `Read` + kayıt kayıt düşen `ReadTolerant`, veri çözme ve kodlama: hex, uint, int, float, kelime sırası, standart exception adları/Türkçe açıklama, transaction kilidi, CancellationToken, `ModbusFrame` + `FrameCaptured` olayı) + TCP MBAP taşıması |
+| `src/ModbusRtu.cs` | RS485/seri taşıması: SerialPort açma, COM listesi ve `Win32_PnPEntity` sürücü açıklamaları, `birim id + PDU + CRC16` çerçeveleme, yanıt uzunluğunu byte count'tan çözme, zaman aşımı ve yarım çerçeve temizliği; FC15/22/23, RTU frame/CRC kaydı ve `ModbusRtuOverTcpClient` |
 | `src/Updater.cs` | GitHub sürüm denetimi (302 yönlendirmesi), indirme doğrulama, kendini değiştiren betik |
-| `src/WriteDialog.cs` | Hücreye çift tıklayınca açılan yazma penceresi (tür seçimi, bayt önizleme, geri okuma) — TCP/RS485 ayrımı yoktur, ortak istemciyi kullanır |
+| `src/ModbusFeatures.cs` | `PollEngine` (çakışmasız periyodik okuma), `CsvExporter` (okuma/tarama/tanım CSV + RFC4180), `TcpScanner`, `DeviceProfileStore` |
+| `src/FrameMonitorForm.cs` | TX/RX ham çerçeve monitörü (filtre, temizle, UTF-8 log kaydet) |
+| `src/AdvancedWriteDialog.cs` | FC15/FC22/FC23 gelişmiş yazma + geri okuma doğrulama diyaloğu |
+| `src/AutoPollForm.cs` | Otomatik poll penceresi: aralık/hata sınırı, canlı tablo, trend grafiği, CSV geçmişi/dosya logu |
+| `src/TcpScanDialog.cs` | TCP IP/port/Unit ID tarama penceresi (iptal, ilerleme, cihazı aktar) |
+| `src/ProfilesDialog.cs` | Cihaz profilleri: kaydet/yükle/sil |
+| `src/ModbusSlaveSimulator.cs` + `src/SlaveSimulatorForm.cs` | Modbus TCP slave simülatörü ve arayüzü |
+| `src/WriteDialog.cs` | Hücreye çift tıklayınca açılan yazma penceresi (tür seçimi, bayt önizleme, geri okuma doğrulaması) — TCP/RS485 ayrımı yoktur, ortak istemciyi kullanır |
 | `src/MainForm.cs` | 500 × 600 px pencere, TCP/RS485 seçimli bağlantı kutusu, okuma alanları, sonuç tablosu (# / Adres / Değer / Tanım), hatalı kayıtları işaretleyen tablo, tanım yapıştırma/temizleme ve `%APPDATA%\ModbusScan\definitions.txt` kalıcılığı, gömülü simge + masaüstü/Başlat Menüsü kısayol menüsü, **Tarama paneli** (ID aralığıyla cihaz keşfi + baud/parite/stop kombinasyon taraması + ayrı sonuç tablosu), **EBM fan adresleme** paneli (%25 start teyidi + D100 adres kaydı), `settings.txt` ayar kalıcılığı, log alanı |
 | `src/Program.cs` | Giriş noktası ve sürüm bilgisi |
 | `tools/SelfTest.cs` | Loopback soket + sahte seri akış ile çerçeve/protokol seviyesinde kendi kendine test (CI bunu koşar) |
