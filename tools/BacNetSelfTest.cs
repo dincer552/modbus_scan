@@ -116,6 +116,19 @@ namespace ModbusScan
                 "Signed integer -900000 için 3 bayt");
         }
 
+        private static void TestWhoIsEncoding()
+        {
+            WhoIs request = new WhoIs(0, 4194303);
+            Assert(request.LowLimit != null && request.LowLimit.Value == 0,
+                "Who-Is low limit 0 kodlanıyor");
+            Assert(request.HighLimit != null && request.HighLimit.Value == 4194303,
+                "Who-Is high limit 22-bit üst sınıra kadar kodlanıyor");
+            byte[] bytes = request.GetBytes();
+            Assert(bytes.Length >= 10 && bytes[bytes.Length - 3] == 0x3F &&
+                bytes[bytes.Length - 2] == 0xFF && bytes[bytes.Length - 1] == 0xFF,
+                "Who-Is 22-bit üst sınırı üç bayt big-endian kodluyor");
+        }
+
         private static void TestWhoIsRange()
         {
             BacNetIpClient.ValidateWhoIsRange(0, 4194303);
@@ -161,6 +174,7 @@ namespace ModbusScan
                 TestWriteSafetyAndTypes();
                 TestSignedIntegerLength();
                 TestWhoIsRange();
+                TestWhoIsEncoding();
                 TestReadTimeout();
                 Console.WriteLine();
                 Console.WriteLine("BACnet SelfTest: " + _count + " kontrol başarılı.");
