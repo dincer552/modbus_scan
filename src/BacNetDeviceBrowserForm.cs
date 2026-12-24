@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Net;
 using System.Threading;
 using System.Windows.Forms;
+using ModbusScan.BACnet;
 using ModbusScan.BACnet.Types;
 
 namespace ModbusScan
