@@ -3,3 +3,5 @@ dist/
 *.log
 window*.png
 render.png
+bin/
+obj/

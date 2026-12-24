@@ -110,14 +110,20 @@ namespace ModbusScan
         private Button btnScanToggle;
 
         // P0/P1 arac butonlari ve ham cerceve kaydi
-        private Button btnAdvancedWrite, btnAutoPoll, btnMonitor, btnCsvTools, btnTcpScan, btnProfiles;
+        private Button btnAdvancedWrite, btnAutoPoll, btnMonitor, btnMultiDevice, btnCsvTools, btnTcpScan, btnProfiles;
         private readonly List<ModbusFrame> _frameLog = new List<ModbusFrame>();
         private readonly object _frameLogLock = new object();
         private FrameMonitorForm _frameMonitor;
         private AutoPollForm _autoPoll;
-        private ToolStripMenuItem _themeMenuItem;
-        private bool _darkTheme;
+        private ToolStripMenuItem _themeMenuItem, _highContrastMenuItem, _englishMenuItem;
+        private bool _darkTheme, _highContrast;
         private const int MaxFrameLog = 5000;
+
+        // Ana okuma islemi arka plan is parcaciginda calisir; UI donmaz ve Durdur ile iptal edilebilir.
+        private volatile bool _reading;
+        private volatile bool _readCancelling;
+        private System.Threading.CancellationTokenSource _readCts;
+        private long _lastReadProgressTicks;
 
         // Ayar kalıcılığı
         private static string SettingsPath()
@@ -171,6 +177,8 @@ namespace ModbusScan
                         case "scanparities": ApplyScanChecks(_scanParityChecks, ScanParityNames, val); break;
                         case "scanstops": ApplyScanChecks(_scanStopChecks, ScanStopNames, val); break;
                         case "theme": _darkTheme = string.Equals(val, "dark", StringComparison.OrdinalIgnoreCase); break;
+                        case "contrast": _highContrast = string.Equals(val, "high", StringComparison.OrdinalIgnoreCase); break;
+                        case "language": UiText.English = string.Equals(val, "en", StringComparison.OrdinalIgnoreCase); break;
                     }
                 }
             }
@@ -179,9 +187,11 @@ namespace ModbusScan
 
         private static void SetComboByText(ComboBox cmb, string val)
         {
+            string wanted = UiText.Source(val);
             for (int i = 0; i < cmb.Items.Count; i++)
             {
-                if (string.Equals(Convert.ToString(cmb.Items[i]), val, StringComparison.OrdinalIgnoreCase))
+                string item = UiText.Source(Convert.ToString(cmb.Items[i]));
+                if (string.Equals(item, wanted, StringComparison.OrdinalIgnoreCase))
                 {
                     cmb.SelectedIndex = i;
                     return;
@@ -248,12 +258,12 @@ namespace ModbusScan
                     "timeout=" + txtTimeout.Text.Trim(),
                     "com=" + cmbSerialPort.Text.Trim(),
                     "baud=" + cmbBaud.Text.Trim(),
-                    "parity=" + cmbParity.Text.Trim(),
-                    "stop=" + cmbStop.Text.Trim(),
-                    "function=" + cmbFunction.Text.Trim(),
+                    "parity=" + UiText.Source(cmbParity.Text.Trim()),
+                    "stop=" + UiText.Source(cmbStop.Text.Trim()),
+                    "function=" + UiText.Source(cmbFunction.Text.Trim()),
                     "address=" + txtAddress.Text.Trim(),
                     "quantity=" + txtQuantity.Text.Trim(),
-                    "decode=" + cmbDecode.Text.Trim(),
+                    "decode=" + UiText.Source(cmbDecode.Text.Trim()),
                     "wordorder=" + cmbWordOrder.Text.Trim(),
                     "convention=" + (chkConvention.Checked ? "1" : "0"),
                     "scanunitstart=" + txtScanUnitStart.Text.Trim(),
@@ -262,7 +272,9 @@ namespace ModbusScan
                     "scanbauds=" + CheckedCsv(_scanBaudChecks, ScanBaudRates),
                     "scanparities=" + CheckedCsv(_scanParityChecks, ScanParityNames),
                     "scanstops=" + CheckedCsv(_scanStopChecks, ScanStopNames),
-                    "theme=" + (_darkTheme ? "dark" : "light")
+                    "theme=" + (_darkTheme ? "dark" : "light"),
+                    "contrast=" + (_highContrast ? "high" : "normal"),
+                    "language=" + (UiText.English ? "en" : "tr")
                 };
                 File.WriteAllLines(path, lines.ToArray(), new UTF8Encoding(false));
             }
@@ -285,7 +297,10 @@ namespace ModbusScan
             UpdateConnectionState(false);
             RelayoutPanels();
             if (_themeMenuItem != null) _themeMenuItem.Checked = _darkTheme;
+            if (_highContrastMenuItem != null) _highContrastMenuItem.Checked = _highContrast;
+            if (_englishMenuItem != null) _englishMenuItem.Checked = UiText.English;
             ApplyTheme(_darkTheme);
+            ApplyLanguage();
         }
 
         private ModbusClient Client
@@ -436,7 +451,7 @@ namespace ModbusScan
             lblStatus.SetBounds(10, 50, 462, 16);
             lblStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblStatus.Text = "Durum: bağlı değil";
-            lblStatus.ForeColor = Color.Gray;
+            lblStatus.ForeColor = UiTheme.MutedFore;
             gbConnection.Controls.Add(lblStatus);
 
             gbRead = new GroupBox();
@@ -720,7 +735,7 @@ namespace ModbusScan
             lblSummary.SetBounds(10, 80, 462, 16);
             lblSummary.Text = "—";
             lblSummary.TextAlign = ContentAlignment.MiddleLeft;
-            lblSummary.ForeColor = Color.DimGray;
+            lblSummary.ForeColor = UiTheme.MutedFore;
             gbRead.Controls.Add(lblSummary);
 
             // Buyume davranisi: sagdaki buton/secim sag kenara, soldaki alanlar sol kenara yapik kalir.
@@ -734,7 +749,7 @@ namespace ModbusScan
             lblUpdate.SetBounds(8, 229, 296, 16);
             lblUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblUpdate.Text = "Güncelleme: henüz denetlenmedi";
-            lblUpdate.ForeColor = Color.Gray;
+            lblUpdate.ForeColor = UiTheme.MutedFore;
 
             btnCheckUpdate = new Button();
             btnCheckUpdate.Text = "Denetle";
@@ -785,24 +800,27 @@ namespace ModbusScan
 
             btnScanToggle = new Button();
             btnScanToggle.Text = "Tarama";
-            btnScanToggle.SetBounds(8, 196, 90, 23);
+            btnScanToggle.SetBounds(8, 196, 84, 23);
             btnScanToggle.Click += OnScanToggle;
 
-            btnAdvancedWrite = MakeToolButton("FC15/22/23", 102, 60);
+            btnAdvancedWrite = MakeToolButton("FC15/22/23", 96, 64);
             btnAdvancedWrite.Click += OnAdvancedWrite;
-            btnAutoPoll = MakeToolButton("Oto Poll", 166, 60);
+            btnAutoPoll = MakeToolButton("Oto Poll", 164, 48);
             btnAutoPoll.Click += OnAutoPoll;
-            btnMonitor = MakeToolButton("Monitör", 230, 60);
+            btnMonitor = MakeToolButton("Monitör", 216, 50);
             btnMonitor.Click += OnFrameMonitor;
-            btnCsvTools = MakeToolButton("CSV", 294, 60);
+            btnMultiDevice = MakeToolButton("Çoklu", 270, 46);
+            btnMultiDevice.Click += OnMultiDevice;
+            btnCsvTools = MakeToolButton("CSV", 320, 34);
             btnCsvTools.Click += OnCsvMenu;
-            btnTcpScan = MakeToolButton("TCP Tara", 358, 60);
+            btnTcpScan = MakeToolButton("TCP Tara", 358, 58);
             btnTcpScan.Click += OnTcpScan;
-            btnProfiles = MakeToolButton("Profil", 422, 60);
+            btnProfiles = MakeToolButton("Profil", 420, 46);
             btnProfiles.Click += OnProfiles;
             Controls.Add(btnAdvancedWrite);
             Controls.Add(btnAutoPoll);
             Controls.Add(btnMonitor);
+            Controls.Add(btnMultiDevice);
             Controls.Add(btnCsvTools);
             Controls.Add(btnTcpScan);
             Controls.Add(btnProfiles);
@@ -875,6 +893,7 @@ namespace ModbusScan
             _appMenu.Items.Add("Otomatik poll...", null, OnAutoPoll);
             _appMenu.Items.Add("Çerçeve monitörü...", null, OnFrameMonitor);
             _appMenu.Items.Add("TCP cihaz taraması...", null, OnTcpScan);
+            _appMenu.Items.Add("Çoklu cihaz izleme...", null, OnMultiDevice);
             _appMenu.Items.Add("Cihaz profilleri...", null, OnProfiles);
             _appMenu.Items.Add("Modbus Slave simülatörü...", null, OnSlaveSimulator);
             _appMenu.Items.Add("Okuma tablosunu CSV kaydet...", null, OnExportReadCsv);
@@ -887,6 +906,14 @@ namespace ModbusScan
             _themeMenuItem.CheckOnClick = true;
             _themeMenuItem.Click += OnToggleTheme;
             _appMenu.Items.Add(_themeMenuItem);
+            _highContrastMenuItem = new ToolStripMenuItem("Yüksek kontrast");
+            _highContrastMenuItem.CheckOnClick = true;
+            _highContrastMenuItem.Click += OnToggleHighContrast;
+            _appMenu.Items.Add(_highContrastMenuItem);
+            _englishMenuItem = new ToolStripMenuItem("English UI");
+            _englishMenuItem.CheckOnClick = true;
+            _englishMenuItem.Click += OnToggleEnglish;
+            _appMenu.Items.Add(_englishMenuItem);
             ContextMenuStrip = _appMenu;
             // Özet satırı her zaman görünür: butonların yerini bozmadan menüye oradan da erişilebiliyor.
             lblSummary.ContextMenuStrip = _appMenu;
@@ -933,7 +960,7 @@ namespace ModbusScan
             txtScanTimeout = MakeTextBox("150", 142, 0, 44);
             scanOptions.Controls.Add(txtScanTimeout);
             Label lblScanHint = MakeLabel("cihaz keşfi: bu ID aralığı taranır", 196, 4);
-            lblScanHint.ForeColor = Color.DimGray;
+            lblScanHint.ForeColor = UiTheme.MutedFore;
             scanOptions.Controls.Add(lblScanHint);
 
             // Seri parametre seçimi: işaretli baud × parite × stop kombinasyonlarının tümü denenir (yalnız RS485).
@@ -979,7 +1006,7 @@ namespace ModbusScan
                 scanSerial.Controls.Add(cb);
             }
             lblScanSerialInfo = MakeLabel("İşaretli kombinasyonların tümü, seçili ID aralığında baştan sona taranır.", 2, 47);
-            lblScanSerialInfo.ForeColor = Color.DimGray;
+            lblScanSerialInfo.ForeColor = UiTheme.MutedFore;
             scanSerial.Controls.Add(lblScanSerialInfo);
 
             gbScan.Controls.Add(scanOptions);
@@ -1713,6 +1740,7 @@ namespace ModbusScan
 
         private void OnConnect(object sender, EventArgs e)
         {
+            if (_reading) return;
             int timeoutMs;
             if (!int.TryParse(txtTimeout.Text.Trim(), out timeoutMs) || timeoutMs < 100)
             {
@@ -1817,7 +1845,7 @@ namespace ModbusScan
             if (!_bacnet.IsConnected)
             {
                 lblSummary.Text = "Önce BACnet/IP bağlantısı kurun.";
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 return;
             }
 
@@ -1833,6 +1861,7 @@ namespace ModbusScan
 
         private void OnDisconnect(object sender, EventArgs e)
         {
+            if (_reading) return;
             if (_autoPoll != null && !_autoPoll.IsDisposed) _autoPoll.Close();
             _tcp.Close();
             _rtu.Close();
@@ -1844,12 +1873,13 @@ namespace ModbusScan
 
         private void UpdateConnectionState(bool connected)
         {
-            btnConnect.Enabled = !connected;
-            btnDisconnect.Enabled = connected;
+            bool busy = _reading;
+            btnConnect.Enabled = !connected && !busy;
+            btnDisconnect.Enabled = connected && !busy;
             bool bacnet = SelectedIsBacnet();
             bool modbus = connected && !bacnet;
-            btnRead.Enabled = modbus;
-            btnBacnetBrowse.Enabled = connected && bacnet;
+            btnRead.Enabled = modbus && !(busy && _readCancelling);
+            btnBacnetBrowse.Enabled = connected && bacnet && !busy;
             cmbMode.Enabled = !connected;
             txtIp.Enabled = !connected;
             txtPort.Enabled = !connected;
@@ -1859,9 +1889,9 @@ namespace ModbusScan
             cmbParity.Enabled = !connected;
             cmbStop.Enabled = !connected;
             lblStatus.Text = connected
-                ? "Durum: bağlı → " + ClientDescription(ModeLabel())
-                : "Durum: bağlı değil";
-            lblStatus.ForeColor = connected ? (_darkTheme ? Color.LightGreen : Color.FromArgb(0, 128, 0)) : (_darkTheme ? Color.Silver : Color.Gray);
+                ? UiText.T("Durum: bağlı → ", "Status: connected → ") + ClientDescription(ModeLabel())
+                : UiText.T("Durum: bağlı değil", "Status: disconnected");
+            lblStatus.ForeColor = connected ? UiTheme.OkFore : (_darkTheme || _highContrast ? Color.Silver : Color.Gray);
         }
 
         private void OnRead(object sender, EventArgs e)
@@ -1872,57 +1902,138 @@ namespace ModbusScan
                 return;
             }
 
+            if (_reading)
+            {
+                // Ayni buton ikinci kez tiklaninca devam eden okumayi iptal eder.
+                _readCancelling = true;
+                System.Threading.CancellationTokenSource cts = _readCts;
+                if (cts != null)
+                {
+                    try { cts.Cancel(); }
+                    catch (Exception) { }
+                    ModbusClient c = Client;
+                    if (c != null) c.CancelToken = cts.Token;
+                }
+                btnRead.Text = UiText.T("Durduruluyor...", "Stopping...");
+                btnRead.Enabled = false;
+                lblSummary.ForeColor = UiTheme.MutedFore;
+                lblSummary.Text = UiText.T("Okuma iptal ediliyor...", "Cancelling read...");
+                return;
+            }
+
             int address, quantity, timeoutMs;
             if (!int.TryParse(txtAddress.Text.Trim(), out address) || address < 0 || address > 65535)
             {
-                lblSummary.Text = "Geçersiz adres.";
+                lblSummary.Text = UiText.T("Geçersiz adres.", "Invalid address.");
                 return;
             }
             if (!int.TryParse(txtQuantity.Text.Trim(), out quantity) || quantity < 1)
             {
-                lblSummary.Text = "Adet en az 1 olmalı.";
+                lblSummary.Text = UiText.T("Adet en az 1 olmalı.", "Quantity must be at least 1.");
                 return;
             }
             if (address + quantity > 65536)
             {
-                lblSummary.Text = "Adres alanı 0..65535: @" + address + " için en fazla " + (65536 - address) + " kayıt.";
+                lblSummary.Text = UiText.T("Adres alanı 0..65535: @", "Address range 0..65535: @") + address +
+                    UiText.T(" için en fazla ", " allows at most ") + (65536 - address) + UiText.T(" kayıt.", " registers.");
                 return;
             }
-            if (!int.TryParse(txtTimeout.Text.Trim(), out timeoutMs)) timeoutMs = 2000;
+            if (!int.TryParse(txtTimeout.Text.Trim(), out timeoutMs) || timeoutMs < 100) timeoutMs = 2000;
+
+            ModbusClient reader = Client;
+            if (reader == null || !reader.IsConnected)
+            {
+                lblSummary.Text = UiText.T("Önce Bağlan butonuyla bağlantı kurun.", "Connect first using the Connect button.");
+                UpdateConnectionState(false);
+                return;
+            }
 
             byte fc = SelectedFunction();
             DateTime start = DateTime.Now;
-            RegisterRead read;
-            Client.CancelToken = System.Threading.CancellationToken.None;
-            Client.Progress = ReportReadProgress;
-            try
+            _reading = true;
+            _readCancelling = false;
+            _lastReadProgressTicks = 0;
+            System.Threading.CancellationTokenSource readCts = new System.Threading.CancellationTokenSource();
+            _readCts = readCts;
+            reader.CancelToken = readCts.Token;
+            reader.Progress = ReportReadProgress;
+            btnRead.Text = UiText.T("Durdur", "Stop");
+            btnRead.Enabled = true;
+            btnConnect.Enabled = false;
+            btnDisconnect.Enabled = false;
+            btnScanToggle.Enabled = false;
+            lblSummary.ForeColor = UiTheme.MutedFore;
+            lblSummary.Text = UiText.T("Okunuyor...", "Reading...");
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
-                // Hata toleransli: yasadisi olmayan register tabloya isaretlenir, digerleri okunmaya devam eder.
-                read = Client.ReadTolerant(fc, address, quantity, timeoutMs);
+                RegisterRead result = null;
+                Exception error = null;
+                try
+                {
+                    // Hata toleransli: yasadisi olmayan register tabloya isaretlenir, digerleri okunmaya devam eder.
+                    result = reader.ReadTolerant(fc, address, quantity, timeoutMs);
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+                int elapsed = (int)(DateTime.Now - start).TotalMilliseconds;
+                Ui(delegate { FinishRead(reader, fc, address, quantity, readCts, result, error, elapsed); });
+            });
+        }
+
+        private void FinishRead(ModbusClient reader, byte fc, int address, int quantity,
+            System.Threading.CancellationTokenSource readCts, RegisterRead read, Exception error, int elapsedMs)
+        {
+            if (reader != null)
+            {
+                reader.Progress = null;
+                // Iptal edilmis token istemcide kalirsa sonraki tarama/okuma hemen iptal olur.
+                try { reader.CancelToken = System.Threading.CancellationToken.None; }
+                catch (Exception) { }
             }
-            catch (Exception ex)
+            if (object.ReferenceEquals(_readCts, readCts))
             {
-                Client.Progress = null;
-                read = null;
-                lblSummary.Text = "Hata: " + ShortMessage(ex);
-                lblSummary.ForeColor = Color.Firebrick;
-                Log("OKUMA FC" + fc.ToString("D2") + " @" + address + " x" + quantity + " → HATA: " + ex.Message);
-                // RS485'te yanıt alamamak hattın kapandığı anlamına gelmez; port açık kalır.
-                bool linkLost = !Client.IsConnected || ex is SocketException ||
-                                (!SelectedIsRtu() && ex is TimeoutException);
-                if (linkLost) UpdateConnectionState(false);
+                _readCts = null;
+                try { readCts.Dispose(); }
+                catch (Exception) { }
+            }
+            bool cancelled = _readCancelling || error is OperationCanceledException;
+            bool connected = reader != null && reader.IsConnected;
+            _reading = false;
+            _readCancelling = false;
+            btnScanToggle.Enabled = true;
+            btnRead.Text = UiText.T("OKU", "READ");
+            if (cancelled)
+            {
+                lblSummary.ForeColor = UiTheme.MutedFore;
+                lblSummary.Text = UiText.T("Okuma iptal edildi.", "Read cancelled.");
+                Log("Okuma iptal edildi.");
+                UpdateConnectionState(connected);
                 return;
             }
-
-            Client.Progress = null;
-            read.ElapsedMilliseconds = (int)(DateTime.Now - start).TotalMilliseconds;
+            if (error != null)
+            {
+                lblSummary.Text = UiText.T("Hata: ", "Error: ") + ShortMessage(error);
+                lblSummary.ForeColor = UiTheme.ErrorFore;
+                Log("OKUMA FC" + fc.ToString("D2") + " @" + address + " x" + quantity + " → HATA: " + error.Message);
+                // RS485'te yanıt alamamak hattın kapandığı anlamına gelmez; port açık kalır.
+                bool linkLost = !connected || error is SocketException ||
+                                (!SelectedIsRtu() && error is TimeoutException);
+                if (linkLost) UpdateConnectionState(false);
+                else UpdateConnectionState(true);
+                return;
+            }
+            read.ElapsedMilliseconds = elapsedMs;
             _lastRead = read;
-            lblSummary.ForeColor = Color.DimGray;
+            lblSummary.ForeColor = UiTheme.MutedFore;
             ShowRead(read);
             Log("OKUMA FC" + fc.ToString("D2") + " @" + address + " x" + quantity +
                 " → " + read.Data.Length + " bayt, " + read.Requests + " istek, " + read.ElapsedMilliseconds + " ms" +
                 (read.ErrorCount > 0 ? ", " + read.ErrorCount + " kayıt hatalı" : ""));
             if (read.StopReason != null) Log("DURDU: " + read.StopReason);
+            UpdateConnectionState(connected);
         }
 
         private void OnBacnetRead(object sender, EventArgs e)
@@ -1973,7 +2084,7 @@ namespace ModbusScan
             catch (Exception ex)
             {
                 lblSummary.Text = "Hata: " + ShortMessage(ex);
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 Log("BACNET OKUMA HATA: " + ex.Message);
             }
         }
@@ -1993,7 +2104,7 @@ namespace ModbusScan
             grid.ResumeLayout();
 
             lblSummary.Text = "1 kayıt · " + ms + " ms · çift tık: yaz · Tanım'a Ctrl+V, Delete: temizle";
-            lblSummary.ForeColor = Color.DimGray;
+            lblSummary.ForeColor = UiTheme.MutedFore;
         }
 
         private void OnBacnetNode(object sender, EventArgs e)
@@ -2046,7 +2157,7 @@ namespace ModbusScan
                         btnBacnetWhoIs.Enabled = true;
                         btnBacnetWhoIs.Text = "Who-Is";
                         lblSummary.Text = "Who-Is hatası: " + ShortMessage(ex);
-                        lblSummary.ForeColor = Color.Firebrick;
+                        lblSummary.ForeColor = UiTheme.ErrorFore;
                         Log("BACnet Who-Is hatası: " + ex.Message);
                     });
                 }
@@ -2212,7 +2323,7 @@ namespace ModbusScan
             catch (Exception ex)
             {
                 lblSummary.Text = "Hata: " + ShortMessage(ex);
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 Log("BACNET OKUMA HATA (cihaz listesi): " + ex.Message);
             }
         }
@@ -2278,9 +2389,18 @@ namespace ModbusScan
         /// <summary>Parçalı okuma ilerlemesini durum satırında gösterir; büyük okumalarda pencere donmuş görünmesin.</summary>
         private void ReportReadProgress(int done, int total)
         {
-            lblSummary.ForeColor = Color.DimGray;
-            lblSummary.Text = "Okunuyor: " + done + " / " + total + " kayıt";
-            lblSummary.Refresh();
+            // Arka plan is parcacigindan cagrilir: UI'a en fazla 10 kez/sn yansit.
+            long now = DateTime.Now.Ticks;
+            long last = System.Threading.Interlocked.Read(ref _lastReadProgressTicks);
+            if (now - last < 1000000L) return;
+            if (System.Threading.Interlocked.CompareExchange(ref _lastReadProgressTicks, now, last) != last) return;
+            Ui(delegate
+            {
+                if (!_reading || _readCancelling) return;
+                lblSummary.ForeColor = UiTheme.MutedFore;
+                lblSummary.Text = UiText.T("Okunuyor: ", "Reading: ") + done + " / " + total +
+                    UiText.T(" kayıt", " registers");
+            });
         }
 
         /// <summary>Değer sütununa çift tık: yazma penceresi. Tanım sütununa çift tık: hücreyi düzenle.</summary>
@@ -2299,10 +2419,16 @@ namespace ModbusScan
         private void OpenWriteDialog(int rowIndex)
         {
             if (rowIndex < 0 || _lastRead == null) return;
-
-            if (!Client.IsConnected)
+            if (_reading)
             {
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
+                lblSummary.Text = UiText.T("Okuma sürerken yazılamaz.", "Cannot write while a read is running.");
+                return;
+            }
+
+            if (Client == null || !Client.IsConnected)
+            {
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 lblSummary.Text = "Yazmak için önce Bağlan gerekiyor.";
                 return;
             }
@@ -2386,7 +2512,7 @@ namespace ModbusScan
                               " · çift tık: yaz · Tanım'a Ctrl+V, Delete: temizle";
             if (read.StopReason != null)
             {
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 lblSummary.Text = read.StopReason;
             }
         }
@@ -2899,84 +3025,51 @@ namespace ModbusScan
 
         private void ApplyTheme(bool dark)
         {
-            Color bg = dark ? Color.FromArgb(32, 32, 32) : SystemColors.Control;
-            Color fg = dark ? Color.WhiteSmoke : SystemColors.ControlText;
-            BackColor = bg;
-            ForeColor = fg;
-            ApplyThemeControls(this, dark, bg, fg);
+            UiTheme.Dark = dark;
+            UiTheme.HighContrast = _highContrast;
+            BackColor = UiTheme.WindowBack;
+            ForeColor = UiTheme.WindowFore;
+            UiTheme.Apply(this);
             DataGridView[] grids = new DataGridView[] { grid, scanResultGrid, bacnetDeviceGrid, commissioningGrid };
-            for (int i = 0; i < grids.Length; i++) ApplyGridTheme(grids[i], dark);
+            for (int i = 0; i < grids.Length; i++) UiTheme.ApplyGrid(grids[i]);
             if (grid != null) grid.Invalidate();
             if (scanResultGrid != null) scanResultGrid.Invalidate();
+            UpdateConnectionState(Client != null && Client.IsConnected);
         }
 
-        private static void ApplyThemeControls(Control parent, bool dark, Color bg, Color fg)
+        private void OnToggleHighContrast(object sender, EventArgs e)
         {
-            for (int i = 0; i < parent.Controls.Count; i++)
-            {
-                Control c = parent.Controls[i];
-                if (c is DataGridView) continue;
-                if (c is TextBox)
-                {
-                    TextBox tb = (TextBox)c;
-                    tb.BackColor = dark ? Color.FromArgb(45, 45, 48) : Color.White;
-                    tb.ForeColor = dark ? Color.WhiteSmoke : Color.Black;
-                    if (tb.ReadOnly) tb.BackColor = dark ? Color.FromArgb(38, 38, 40) : Color.White;
-                }
-                else if (c is ComboBox)
-                {
-                    c.BackColor = dark ? Color.FromArgb(45, 45, 48) : Color.White;
-                    c.ForeColor = dark ? Color.WhiteSmoke : Color.Black;
-                }
-                else if (c is Button)
-                {
-                    Button b = (Button)c;
-                    if (dark)
-                    {
-                        if (b.BackColor == SystemColors.Control)
-                        {
-                            b.FlatStyle = FlatStyle.Flat;
-                            b.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 95);
-                            b.BackColor = Color.FromArgb(58, 58, 62);
-                            b.ForeColor = Color.WhiteSmoke;
-                        }
-                    }
-                    else
-                    {
-                        if (b.BackColor != Color.FromArgb(0, 128, 0) && b.BackColor != Color.FromArgb(128, 0, 0))
-                        {
-                            b.FlatStyle = FlatStyle.Standard;
-                            b.BackColor = SystemColors.Control;
-                            b.ForeColor = SystemColors.ControlText;
-                        }
-                    }
-                }
-                else if (c is GroupBox || c is Panel)
-                {
-                    c.BackColor = bg;
-                    c.ForeColor = fg;
-                }
-                else if (c is Label || c is CheckBox)
-                {
-                    c.ForeColor = dark ? Color.Gainsboro : SystemColors.ControlText;
-                }
-                ApplyThemeControls(c, dark, bg, fg);
-            }
+            _highContrast = _highContrastMenuItem != null && _highContrastMenuItem.Checked;
+            ApplyTheme(_darkTheme);
+            SaveSettings();
         }
 
-        private static void ApplyGridTheme(DataGridView g, bool dark)
+        private void OnToggleEnglish(object sender, EventArgs e)
         {
-            if (g == null) return;
-            g.EnableHeadersVisualStyles = !dark;
-            g.BackgroundColor = dark ? Color.FromArgb(32, 32, 32) : Color.White;
-            g.GridColor = dark ? Color.FromArgb(70, 70, 74) : SystemColors.ControlDark;
-            g.DefaultCellStyle.BackColor = dark ? Color.FromArgb(42, 42, 46) : Color.White;
-            g.DefaultCellStyle.ForeColor = dark ? Color.WhiteSmoke : Color.Black;
-            g.DefaultCellStyle.SelectionBackColor = dark ? Color.FromArgb(0, 110, 170) : SystemColors.Highlight;
-            g.DefaultCellStyle.SelectionForeColor = dark ? Color.White : SystemColors.HighlightText;
-            g.ColumnHeadersDefaultCellStyle.BackColor = dark ? Color.FromArgb(55, 55, 60) : SystemColors.Control;
-            g.ColumnHeadersDefaultCellStyle.ForeColor = dark ? Color.WhiteSmoke : SystemColors.ControlText;
-            g.RowHeadersDefaultCellStyle.BackColor = dark ? Color.FromArgb(55, 55, 60) : SystemColors.Control;
+            UiText.English = _englishMenuItem != null && _englishMenuItem.Checked;
+            ApplyLanguage();
+            SaveSettings();
+        }
+
+        private void ApplyLanguage()
+        {
+            if (_englishMenuItem != null) _englishMenuItem.Checked = UiText.English;
+            UiLanguage.Apply(this);
+            if (_appMenu != null) UiLanguage.ApplyMenu(_appMenu);
+            if (_definitionMenu != null) UiLanguage.ApplyMenu(_definitionMenu);
+            // 500 px'lik kompakt bağlantı/okuma satırında İngilizce etiketler komşu alanlara taşmasın.
+            if (lblBaud != null) lblBaud.Text = UiText.T("Hz", "Bd");
+            if (lblParity != null) lblParity.Text = UiText.T("Par", "Par");
+            if (lblStop != null) lblStop.Text = UiText.T("Dur", "Stop");
+            if (lblAddress != null) lblAddress.Text = UiText.T("Adres", "Addr");
+            if (lblQuantity != null) lblQuantity.Text = UiText.T("Adet", "Qty");
+            if (lblWords != null) lblWords.Text = UiText.T("Kelime", "Word");
+            UpdateConnectionState(Client != null && Client.IsConnected);
+            if (btnBacnetDeviceRead != null) btnBacnetDeviceRead.Text = UiText.T("Oku", "Read");
+            if (_reading)
+                btnRead.Text = UiText.T("Durdur", "Stop");
+            else
+                btnRead.Text = UiText.T("OKU", "READ");
         }
 
         // ---- Gelismis yazma / otomatik poll / TCP tarama / profiller ----
@@ -2989,9 +3082,15 @@ namespace ModbusScan
 
         private void OnAdvancedWrite(object sender, EventArgs e)
         {
+            if (_reading)
+            {
+                lblSummary.ForeColor = UiTheme.ErrorFore;
+                lblSummary.Text = UiText.T("Okuma sürerken bu işlem açılamaz.", "Cannot open this while a read is running.");
+                return;
+            }
             if (Client == null || !Client.IsConnected)
             {
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 lblSummary.Text = "Gelişmiş yazma için önce Bağlan gerekiyor.";
                 return;
             }
@@ -3004,9 +3103,15 @@ namespace ModbusScan
 
         private void OnAutoPoll(object sender, EventArgs e)
         {
+            if (_reading)
+            {
+                lblSummary.ForeColor = UiTheme.ErrorFore;
+                lblSummary.Text = UiText.T("Okuma sürerken bu işlem açılamaz.", "Cannot open this while a read is running.");
+                return;
+            }
             if (Client == null || !Client.IsConnected)
             {
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 lblSummary.Text = "Otomatik poll için önce Bağlan gerekiyor.";
                 return;
             }
@@ -3020,7 +3125,7 @@ namespace ModbusScan
                 !int.TryParse(txtQuantity.Text.Trim(), out quantity) || quantity < 1 ||
                 address + quantity > 65536)
             {
-                lblSummary.ForeColor = Color.Firebrick;
+                lblSummary.ForeColor = UiTheme.ErrorFore;
                 lblSummary.Text = "Otomatik poll için geçerli adres ve adet girin.";
                 return;
             }
@@ -3087,8 +3192,8 @@ namespace ModbusScan
             p.TimeoutMs = CurrentTimeoutMs();
             p.ComPort = cmbSerialPort.Text.Trim();
             if (int.TryParse(cmbBaud.Text.Trim(), out baud) && baud >= 300) p.Baud = baud;
-            p.Parity = cmbParity.Text.Trim();
-            p.Stop = cmbStop.Text.Trim();
+            p.Parity = UiText.Source(cmbParity.Text.Trim());
+            p.Stop = UiText.Source(cmbStop.Text.Trim());
             p.FunctionIndex = cmbFunction.SelectedIndex;
             if (int.TryParse(txtAddress.Text.Trim(), out addr)) p.Address = addr;
             else p.Address = 0;
@@ -3142,6 +3247,14 @@ namespace ModbusScan
             }
         }
 
+        private void OnMultiDevice(object sender, EventArgs e)
+        {
+            using (MultiDeviceForm dlg = new MultiDeviceForm(ProfilesPath(), Log))
+            {
+                dlg.ShowDialog(this);
+            }
+        }
+
         private void OnRedisplay(object sender, EventArgs e)
         {
             UpdateDecodeControls();
@@ -3160,6 +3273,11 @@ namespace ModbusScan
 
         private void Log(string message)
         {
+            if (IsHandleCreated && InvokeRequired)
+            {
+                Ui(delegate { Log(message); });
+                return;
+            }
             txtLog.AppendText(DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + "  " + message + Environment.NewLine);
         }
 
@@ -3202,7 +3320,7 @@ namespace ModbusScan
             if (manual)
             {
                 lblUpdate.Text = "Güncelleme denetleniyor…";
-                lblUpdate.ForeColor = Color.Gray;
+                lblUpdate.ForeColor = UiTheme.MutedFore;
             }
 
             System.Threading.Thread worker = new System.Threading.Thread(delegate()
@@ -3225,13 +3343,13 @@ namespace ModbusScan
                 if (manual)
                 {
                     lblUpdate.Text = "Denetlenemedi: " + error;
-                    lblUpdate.ForeColor = Color.Firebrick;
+                    lblUpdate.ForeColor = UiTheme.ErrorFore;
                     Log("Güncelleme denetimi başarısız: " + error);
                 }
                 else if (_updateInfo == null)
                 {
                     lblUpdate.Text = "Güncelleme denetlenemedi (" + error + ")";
-                    lblUpdate.ForeColor = Color.Gray;
+                    lblUpdate.ForeColor = UiTheme.MutedFore;
                 }
                 return;
             }
@@ -3253,7 +3371,7 @@ namespace ModbusScan
             {
                 btnUpdate.Enabled = false;
                 btnUpdate.Text = "Güncelle";
-                lblUpdate.ForeColor = Color.Gray;
+                lblUpdate.ForeColor = UiTheme.MutedFore;
                 lblUpdate.Text = "Güncel: v" + Updater.CurrentVersion.ToString(3) +
                                  " · son kontrol " + DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
                 if (manual) Log("Güncelleme yok, en yeni sürüm " + info.Tag);
@@ -3275,7 +3393,7 @@ namespace ModbusScan
             btnUpdate.Enabled = false;
             btnCheckUpdate.Enabled = false;
             lblUpdate.Text = "Güncelleme hazırlanıyor…";
-            lblUpdate.ForeColor = Color.Gray;
+            lblUpdate.ForeColor = UiTheme.MutedFore;
 
             UpdateInfo info = _updateInfo;
             string exePath = Application.ExecutablePath;
@@ -3297,7 +3415,7 @@ namespace ModbusScan
             if (ok)
             {
                 lblUpdate.Text = "İndirildi, program kapanıyor…";
-                lblUpdate.ForeColor = Color.FromArgb(0, 128, 0);
+                lblUpdate.ForeColor = UiTheme.OkFore;
                 Log("Güncelleme indirildi; değişim betiği başlatıldı, program kapanıyor.");
                 Close();
                 return;
@@ -3307,7 +3425,7 @@ namespace ModbusScan
             btnCheckUpdate.Enabled = true;
             btnUpdate.Enabled = true;
             lblUpdate.Text = "Güncelleme başarısız: " + error;
-            lblUpdate.ForeColor = Color.Firebrick;
+            lblUpdate.ForeColor = UiTheme.ErrorFore;
             Log("Güncelleme başarısız: " + error);
         }
 
@@ -3326,6 +3444,13 @@ namespace ModbusScan
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            _readCancelling = true;
+            System.Threading.CancellationTokenSource cts = _readCts;
+            if (cts != null)
+            {
+                try { cts.Cancel(); }
+                catch (Exception) { }
+            }
             SaveSettings();
             if (updateTimer != null) updateTimer.Stop();
             if (firstCheckTimer != null) firstCheckTimer.Stop();

@@ -23,6 +23,9 @@ namespace ModbusScan
         public FrameMonitorForm(List<ModbusFrame> initial)
         {
             BuildUi();
+            UiTheme.Apply(this);
+            UiLanguage.Apply(this);
+            Load += delegate { UiTheme.Apply(this); UiLanguage.Apply(this); };
             if (initial != null)
             {
                 for (int i = 0; i < initial.Count; i++) _all.Add(initial[i]);
@@ -98,7 +101,7 @@ namespace ModbusScan
             lblCount = new Label();
             lblCount.SetBounds(10, 408, 800, 18);
             lblCount.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            lblCount.ForeColor = Color.DimGray;
+            lblCount.ForeColor = UiTheme.MutedFore;
 
             Controls.AddRange(new Control[] { lblDir, cmbDirection, chkErrors, lblSearch, txtSearch,
                 btnClear, btnSave, btnClose, grid, lblCount });
@@ -192,7 +195,7 @@ namespace ModbusScan
             if (IsErrorFrame(f))
             {
                 grid.Rows[row].DefaultCellStyle.BackColor = Color.MistyRose;
-                grid.Rows[row].DefaultCellStyle.ForeColor = Color.Firebrick;
+                grid.Rows[row].DefaultCellStyle.ForeColor = UiTheme.ErrorFore;
             }
         }
 

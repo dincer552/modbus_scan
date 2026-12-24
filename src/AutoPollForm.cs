@@ -84,6 +84,9 @@ namespace ModbusScan
             _onStopped = onStopped;
             _log = log;
             BuildUi();
+            UiTheme.Apply(this);
+            UiLanguage.Apply(this);
+            Load += delegate { UiTheme.Apply(this); UiLanguage.Apply(this); };
             UpdateTrendInfo();
         }
 
@@ -115,7 +118,7 @@ namespace ModbusScan
             lblStatus = new Label();
             lblStatus.SetBounds(462, 12, 348, 18);
             lblStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblStatus.ForeColor = Color.DimGray;
+            lblStatus.ForeColor = UiTheme.MutedFore;
             lblStatus.Text = "Durduruldu. Başlat'a basın.";
             lblStatus.AutoEllipsis = true;
 
@@ -168,7 +171,7 @@ namespace ModbusScan
             lblTrendInfo = new Label();
             lblTrendInfo.SetBounds(10, 470, 800, 18);
             lblTrendInfo.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            lblTrendInfo.ForeColor = Color.DimGray;
+            lblTrendInfo.ForeColor = UiTheme.MutedFore;
 
             trend = new TrendPanel();
             trend.SetBounds(10, 272, 800, 194);
@@ -234,13 +237,13 @@ namespace ModbusScan
             int interval, maxErrors;
             if (!int.TryParse(txtInterval.Text.Trim(), out interval) || interval < 50 || interval > 3600000)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Aralık 50..3600000 ms olmalı.";
                 return;
             }
             if (!int.TryParse(txtMaxErrors.Text.Trim(), out maxErrors) || maxErrors < 0 || maxErrors > 1000)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Hata sınırı 0..1000 olmalı (0 = sınırsız).";
                 return;
             }
@@ -249,7 +252,7 @@ namespace ModbusScan
                 string path = txtFileLog.Text.Trim();
                 if (path.Length == 0)
                 {
-                    lblStatus.ForeColor = Color.Firebrick;
+                    lblStatus.ForeColor = UiTheme.ErrorFore;
                     lblStatus.Text = "Log dosyası yolu seçin veya onay kutusunu kapatın.";
                     return;
                 }
@@ -265,7 +268,7 @@ namespace ModbusScan
                 }
                 catch (Exception ex)
                 {
-                    lblStatus.ForeColor = Color.Firebrick;
+                    lblStatus.ForeColor = UiTheme.ErrorFore;
                     lblStatus.Text = "Log dosyası açılamadı: " + ex.Message;
                     return;
                 }
@@ -278,7 +281,7 @@ namespace ModbusScan
             _engine = engine;
             if (!engine.Start())
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Poll zaten çalışıyor.";
                 CloseWriter();
                 return;
@@ -290,7 +293,7 @@ namespace ModbusScan
             chkFileLog.Enabled = false;
             txtFileLog.Enabled = false;
             btnBrowse.Enabled = false;
-            lblStatus.ForeColor = Color.DimGray;
+            lblStatus.ForeColor = UiTheme.MutedFore;
             lblStatus.Text = "Poll başladı: " + interval + " ms aralık, hata sınırı " + maxErrors + ".";
             if (_log != null) _log("Oto Poll başladı: FC" + _fc.ToString("D2") + " @" + _startAddress + " x" + _quantity + ", " + interval + " ms");
         }
@@ -300,7 +303,7 @@ namespace ModbusScan
             PollEngine engine = _engine;
             if (engine == null || !engine.IsRunning) return;
             btnStop.Enabled = false;
-            lblStatus.ForeColor = Color.DimGray;
+            lblStatus.ForeColor = UiTheme.MutedFore;
             lblStatus.Text = "Durduruluyor...";
             CancellationTokenSource cts = _cts;
             if (cts != null)
@@ -405,7 +408,7 @@ namespace ModbusScan
                 if (!string.IsNullOrEmpty(row.Error))
                 {
                     grid.Rows[r].DefaultCellStyle.BackColor = Color.MistyRose;
-                    grid.Rows[r].DefaultCellStyle.ForeColor = Color.Firebrick;
+                    grid.Rows[r].DefaultCellStyle.ForeColor = UiTheme.ErrorFore;
                 }
                 if (row.Numeric.HasValue)
                 {
@@ -442,10 +445,10 @@ namespace ModbusScan
             if (!string.IsNullOrEmpty(result.Error))
             {
                 status += " · " + result.Error;
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
             }
             else if (errorRows > 0) lblStatus.ForeColor = Color.DarkOrange;
-            else lblStatus.ForeColor = Color.FromArgb(0, 110, 0);
+            else lblStatus.ForeColor = UiTheme.OkFore;
             lblStatus.Text = status;
             UpdateTrendInfo();
         }
@@ -462,7 +465,7 @@ namespace ModbusScan
                 chkFileLog.Enabled = true;
                 txtFileLog.Enabled = true;
                 btnBrowse.Enabled = true;
-                lblStatus.ForeColor = Color.DimGray;
+                lblStatus.ForeColor = UiTheme.MutedFore;
                 lblStatus.Text = "Durduruldu: " + reason;
                 if (_log != null) _log("Oto Poll durdu: " + reason);
             });

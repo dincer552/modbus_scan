@@ -43,6 +43,8 @@ internal static class SelfTest
         PollEngineChecks();
         TcpScannerChecks();
         SlaveSimulatorChecks();
+        UiTextChecks();
+        MultiDeviceChecks();
 
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
@@ -1113,6 +1115,164 @@ internal static class SelfTest
             off += n;
         }
         return buf;
+    }
+
+
+    private static void UiTextChecks()
+    {
+        bool old = UiText.English;
+        try
+        {
+            UiText.English = false;
+            Check("UiText varsayilan Turkce", UiText.T("Bağlan") == "Bağlan" && UiText.T("OKU") == "OKU", "tr bozuldu");
+            UiText.English = true;
+            Check("UiText Ingilizce ceviri", UiText.T("Bağlan") == "Connect" && UiText.T("OKU") == "READ",
+                  "en=" + UiText.T("Bağlan") + "/" + UiText.T("OKU"));
+            Check("UiText iki argumanli ceviri", UiText.T("Durdur", "Stop") == "Stop" &&
+                  UiText.T("Bilinmeyen", "Unknown") == "Unknown", "fallback hatali");
+            Check("UiText bilinmeyen metin aynen kalir", UiText.T("XYZ-123") == "XYZ-123", "bilinmeyen degisti");
+            Check("UiText Source ters ceviri", UiText.Source("Connect") == "Bağlan" &&
+                  UiText.Source("Decimal (uint16)") == "Ondalık (uint16)", "source=" + UiText.Source("Connect"));
+            Check("UiText Source Turkceyi korur", UiText.Source("Bağlan") == "Bağlan", "tr source bozuldu");
+        }
+        finally
+        {
+            UiText.English = old;
+        }
+    }
+
+    private static void MultiDeviceChecks()
+    {
+        DeviceProfile bad = new DeviceProfile();
+        bad.Name = "Bad";
+        bad.Mode = "TCP";
+        bad.Host = "127.0.0.1";
+        bad.Port = 1;
+        bad.UnitId = 1;
+        bad.TimeoutMs = 150;
+        bad.Address = 0;
+        bad.Quantity = 1;
+        Check("MultiDevice CreateClient TCP", MultiDeviceMonitor.CreateClient(bad) is ModbusTcpClient, "TCP turu yanlis");
+        DeviceProfile rtuOver = new DeviceProfile();
+        rtuOver.Mode = "RTU/TCP";
+        Check("MultiDevice CreateClient RTU/TCP", MultiDeviceMonitor.CreateClient(rtuOver) is ModbusRtuOverTcpClient, "RTU/TCP turu yanlis");
+        DeviceProfile rtu = new DeviceProfile();
+        rtu.Mode = "RS485";
+        Check("MultiDevice CreateClient RS485", MultiDeviceMonitor.CreateClient(rtu) is ModbusRtuClient, "RS485 turu yanlis");
+        Check("MultiDevice parity/stop ayristirma",
+              MultiDeviceMonitor.ParseParity("Tek") == Parity.Odd &&
+              MultiDeviceMonitor.ParseParity("Even") == Parity.Even &&
+              MultiDeviceMonitor.ParseParity("Yok") == Parity.None &&
+              MultiDeviceMonitor.ParseStopBits("2") == StopBits.Two &&
+              MultiDeviceMonitor.ParseStopBits("1.5") == StopBits.OnePointFive &&
+              MultiDeviceMonitor.ParseStopBits("1") == StopBits.One, "parse hatali");
+        Check("MultiDevice fc eslestirme",
+              MultiDeviceMonitor.FunctionCode(0) == 3 && MultiDeviceMonitor.FunctionCode(1) == 4 &&
+              MultiDeviceMonitor.FunctionCode(2) == 1 && MultiDeviceMonitor.FunctionCode(3) == 2, "fc hatali");
+
+        using (ModbusSlaveSimulator sim1 = new ModbusSlaveSimulator())
+        using (ModbusSlaveSimulator sim2 = new ModbusSlaveSimulator())
+        {
+            sim1.Start(0, 1);
+            sim2.Start(0, 2);
+            sim1.HoldingRegisters[5] = 1111;
+            sim2.HoldingRegisters[7] = 2222;
+
+            DeviceProfile p1 = new DeviceProfile();
+            p1.Name = "Cihaz-A";
+            p1.Mode = "TCP";
+            p1.Host = "127.0.0.1";
+            p1.Port = sim1.Port;
+            p1.UnitId = 1;
+            p1.TimeoutMs = 1000;
+            p1.Address = 5;
+            p1.Quantity = 1;
+            p1.DecodeIndex = 0;
+            p1.FunctionIndex = 0;
+
+            DeviceProfile p2 = new DeviceProfile();
+            p2.Name = "Cihaz-B";
+            p2.Mode = "TCP";
+            p2.Host = "127.0.0.1";
+            p2.Port = sim2.Port;
+            p2.UnitId = 2;
+            p2.TimeoutMs = 1000;
+            p2.Address = 7;
+            p2.Quantity = 1;
+            p2.DecodeIndex = 0;
+            p2.FunctionIndex = 0;
+
+            MultiDeviceMonitor monitor = new MultiDeviceMonitor(new DeviceProfile[] { p1, p2 });
+            monitor.IntervalMs = 80;
+            string[] values = new string[2];
+            ManualResetEvent both = new ManualResetEvent(false);
+            object sync = new object();
+            monitor.Updated += delegate(MultiDeviceUpdate u)
+            {
+                lock (sync)
+                {
+                    if (u.Index >= 0 && u.Index < 2 && u.Error == null)
+                    {
+                        values[u.Index] = u.Value;
+                        if (values[0] != null && values[1] != null) both.Set();
+                    }
+                }
+            };
+            Check("MultiDevice baslatildi", monitor.Start() && monitor.IsRunning, "start false");
+            bool gotBoth = both.WaitOne(6000);
+            Check("MultiDevice iki cihazdan ayni anda deger okudu", gotBoth && values[0] == "1111" && values[1] == "2222",
+                  "got=" + (values[0] ?? "null") + "," + (values[1] ?? "null"));
+            monitor.Stop();
+            Check("MultiDevice durduruldu", monitor.WaitForStop(3000) && !monitor.IsRunning, "stop/join basarisiz");
+        }
+
+        // Hatali cihaz digerini engellemez: iyi cihaz deger uretirken kotu cihaz hata raporlar.
+        using (ModbusSlaveSimulator sim = new ModbusSlaveSimulator())
+        {
+            sim.Start(0, 1);
+            sim.HoldingRegisters[0] = 4321;
+            DeviceProfile good = new DeviceProfile();
+            good.Name = "Iyi";
+            good.Mode = "TCP";
+            good.Host = "127.0.0.1";
+            good.Port = sim.Port;
+            good.UnitId = 1;
+            good.TimeoutMs = 500;
+            good.Address = 0;
+            good.Quantity = 1;
+            TcpListener temp = new TcpListener(IPAddress.Loopback, 0);
+            temp.Start();
+            int closedPort = ((IPEndPoint)temp.LocalEndpoint).Port;
+            temp.Stop();
+            DeviceProfile broken = new DeviceProfile();
+            broken.Name = "Kirik";
+            broken.Mode = "TCP";
+            broken.Host = "127.0.0.1";
+            broken.Port = closedPort;
+            broken.UnitId = 1;
+            broken.TimeoutMs = 150;
+            broken.Address = 0;
+            broken.Quantity = 1;
+
+            MultiDeviceMonitor monitor = new MultiDeviceMonitor(new DeviceProfile[] { broken, good });
+            monitor.IntervalMs = 80;
+            ManualResetEvent gotGood = new ManualResetEvent(false);
+            ManualResetEvent gotBadError = new ManualResetEvent(false);
+            string goodValue = null;
+            string badError = null;
+            monitor.Updated += delegate(MultiDeviceUpdate u)
+            {
+                if (u.Index == 1 && u.Error == null && u.Value == "4321") { goodValue = u.Value; gotGood.Set(); }
+                if (u.Index == 0 && !string.IsNullOrEmpty(u.Error)) { badError = u.Error; gotBadError.Set(); }
+            };
+            monitor.Start();
+            bool okGood = gotGood.WaitOne(5000);
+            bool okBad = gotBadError.WaitOne(5000);
+            Check("MultiDevice hata izolasyonu", okGood && okBad && goodValue == "4321" && badError != null,
+                  "good=" + okGood + " bad=" + okBad);
+            monitor.Stop();
+            monitor.WaitForStop(3000);
+        }
     }
 
     private static void Send(NetworkStream s, byte unit, byte[] pdu)

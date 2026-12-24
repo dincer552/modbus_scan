@@ -29,6 +29,9 @@ namespace ModbusScan
             _apply = apply;
             _log = log;
             BuildUi();
+            UiTheme.Apply(this);
+            UiLanguage.Apply(this);
+            Load += delegate { UiTheme.Apply(this); UiLanguage.Apply(this); };
             _profiles = DeviceProfileStore.Load(_path);
             RefreshList();
             if (!_canLoad)
@@ -61,12 +64,12 @@ namespace ModbusScan
 
             lblDetail = new Label();
             lblDetail.SetBounds(12, 208, 496, 34);
-            lblDetail.ForeColor = Color.DimGray;
+            lblDetail.ForeColor = UiTheme.MutedFore;
             lblDetail.Text = "Profil seçilmedi.";
 
             lblInfo = new Label();
             lblInfo.SetBounds(12, 246, 496, 18);
-            lblInfo.ForeColor = Color.DimGray;
+            lblInfo.ForeColor = UiTheme.MutedFore;
 
             Label lblName = new Label();
             lblName.Text = "Yeni profil adı:";

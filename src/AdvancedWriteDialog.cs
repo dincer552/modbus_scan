@@ -24,6 +24,8 @@ namespace ModbusScan
         private TextBox txt23ReadAddr, txt23ReadQty, txt23WriteAddr, txt23WriteData;
         private Label lblPreview, lblResult, lblOpHint;
         private Button btnWrite, btnClose, btnReadCurrent;
+        private bool _busy, _closeAfterCancel;
+        private System.Threading.CancellationTokenSource _cts;
 
         public bool WritePerformed { get; set; }
 
@@ -34,6 +36,9 @@ namespace ModbusScan
             _timeoutMs = timeoutMs;
             _log = log;
             BuildUi();
+            UiTheme.Apply(this);
+            UiLanguage.Apply(this);
+            Load += delegate { UiTheme.Apply(this); UiLanguage.Apply(this); };
             UpdateOp();
         }
 
@@ -62,7 +67,7 @@ namespace ModbusScan
 
             lblOpHint = new Label();
             lblOpHint.SetBounds(12, 38, 530, 30);
-            lblOpHint.ForeColor = Color.DimGray;
+            lblOpHint.ForeColor = UiTheme.MutedFore;
 
             BuildFc15Panel();
             BuildFc22Panel();
@@ -85,7 +90,7 @@ namespace ModbusScan
 
             lblResult = new Label();
             lblResult.SetBounds(12, 344, 536, 84);
-            lblResult.ForeColor = Color.DimGray;
+            lblResult.ForeColor = UiTheme.MutedFore;
             lblResult.Text = "Hazır.";
 
             Controls.AddRange(new Control[] {
@@ -113,17 +118,17 @@ namespace ModbusScan
 
             Label l1 = MakeLabel("Örnek: 1,0,1,1,0 veya 10110. İlk değer başlangıç adresine yazılır; bitler LSB önce paketlenir.", 0, 68);
             l1.SetBounds(0, 68, 530, 30);
-            l1.ForeColor = Color.DimGray;
+            l1.ForeColor = UiTheme.MutedFore;
             pnlFc15.Controls.Add(l1);
 
             Label l2 = MakeLabel("En fazla 1968 bobin tek istekte yazılabilir (adres + adet <= 65536).", 0, 104);
             l2.SetBounds(0, 104, 530, 18);
-            l2.ForeColor = Color.DimGray;
+            l2.ForeColor = UiTheme.MutedFore;
             pnlFc15.Controls.Add(l2);
 
             Label l3 = MakeLabel("Yazma sonrası bobinler FC01 ile geri okunur ve birebir karşılaştırılır.", 0, 128);
             l3.SetBounds(0, 128, 530, 18);
-            l3.ForeColor = Color.DimGray;
+            l3.ForeColor = UiTheme.MutedFore;
             pnlFc15.Controls.Add(l3);
         }
 
@@ -155,12 +160,12 @@ namespace ModbusScan
 
             Label l1 = MakeLabel("Sonuç = (Mevcut AND AND) OR (OR AND (NOT AND)). 16 bit maske; 0x öneki isteğe bağlıdır.", 0, 100);
             l1.SetBounds(0, 100, 530, 30);
-            l1.ForeColor = Color.DimGray;
+            l1.ForeColor = UiTheme.MutedFore;
             pnlFc22.Controls.Add(l1);
 
             Label l2 = MakeLabel("Yazma sonrası register FC03 ile geri okunur; beklenen sonuçla karşılaştırılır.", 0, 134);
             l2.SetBounds(0, 134, 530, 18);
-            l2.ForeColor = Color.DimGray;
+            l2.ForeColor = UiTheme.MutedFore;
             pnlFc22.Controls.Add(l2);
         }
 
@@ -192,12 +197,12 @@ namespace ModbusScan
             Label l1 = MakeLabel("Veri 16 bit kelimeler halindedir: \"1234 5678\" = 2 kelime (büyük-endian baytlar). " +
                                  "Cihaz önce yazar, aynı istekte okuma aralığını döndürür.", 0, 104);
             l1.SetBounds(0, 104, 530, 32);
-            l1.ForeColor = Color.DimGray;
+            l1.ForeColor = UiTheme.MutedFore;
             pnlFc23.Controls.Add(l1);
 
             Label l2 = MakeLabel("Okuma 1..125, yazma 1..121 kelime. Yazılan alan ayrıca FC03 ile geri okunup doğrulanır.", 0, 140);
             l2.SetBounds(0, 140, 530, 18);
-            l2.ForeColor = Color.DimGray;
+            l2.ForeColor = UiTheme.MutedFore;
             pnlFc23.Controls.Add(l2);
         }
 
@@ -226,7 +231,7 @@ namespace ModbusScan
             if (op == 0) lblOpHint.Text = "FC15: bitişik birden fazla bobini tek istekte yazar; her bobinin mevcut değeri korunmaz, gönderilen tüm bitler yazılır.";
             else if (op == 1) lblOpHint.Text = "FC22: bir holding register'ın yalnızca seçili bitlerini AND/OR maskeleriyle değiştirir.";
             else lblOpHint.Text = "FC23: tek Modbus isteğinde hem yazar hem okur (atomik okuma-yazma).";
-            lblResult.ForeColor = Color.DimGray;
+            lblResult.ForeColor = UiTheme.MutedFore;
             lblResult.Text = "Hazır.";
             RefreshPreview();
         }
@@ -407,57 +412,135 @@ namespace ModbusScan
             return v;
         }
 
-        private void OnReadCurrent(object sender, EventArgs e)
+        private void RunBackground(Action work, string busyText)
         {
-            int addr; string err;
-            if (!TryParseAddress(txt22Addr.Text, out addr, out err)) { ShowResult(err, true); return; }
-            int andMask = ParseMaskOrThrow(txt22And.Text);
-            int orMask = ParseMaskOrThrow(txt22Or.Text);
+            if (_busy) return;
+            _busy = true;
+            _closeAfterCancel = false;
+            btnWrite.Enabled = false;
+            btnReadCurrent.Enabled = false;
+            lblResult.ForeColor = UiTheme.Dark || UiTheme.HighContrast ? Color.Gainsboro : Color.DimGray;
+            lblResult.Text = busyText;
+            System.Threading.CancellationTokenSource cts = new System.Threading.CancellationTokenSource();
+            _cts = cts;
+            try { _client.CancelToken = cts.Token; }
+            catch (Exception) { }
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    work();
+                }
+                catch (OperationCanceledException)
+                {
+                    ShowResult(UiText.T("İptal edildi.", "Cancelled."), false);
+                }
+                catch (Exception ex)
+                {
+                    string msg = Describe(ex);
+                    ShowResult("HATA: " + msg, true);
+                    if (_log != null)
+                    {
+                        try { _log("Gelişmiş yazma hatası: " + msg); }
+                        catch (Exception) { }
+                    }
+                }
+                Ui(delegate { FinishBackground(cts); });
+            });
+        }
+
+        private void FinishBackground(System.Threading.CancellationTokenSource cts)
+        {
+            if (object.ReferenceEquals(_cts, cts))
+            {
+                _cts = null;
+                try { cts.Dispose(); }
+                catch (Exception) { }
+            }
+            try { _client.CancelToken = System.Threading.CancellationToken.None; }
+            catch (Exception) { }
+            _busy = false;
+            btnWrite.Enabled = true;
+            btnReadCurrent.Enabled = true;
+            if (_closeAfterCancel)
+            {
+                _closeAfterCancel = false;
+                Close();
+            }
+        }
+
+        private void Ui(Action action)
+        {
             try
             {
-                RegisterRead r = _client.Read(3, addr, 1, _timeoutMs);
+                if (IsHandleCreated) BeginInvoke(action);
+                else action();
+            }
+            catch (Exception) { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_busy)
+            {
+                _closeAfterCancel = true;
+                System.Threading.CancellationTokenSource cts = _cts;
+                if (cts != null)
+                {
+                    try { cts.Cancel(); }
+                    catch (Exception) { }
+                }
+                e.Cancel = true;
+                lblResult.ForeColor = UiTheme.Dark || UiTheme.HighContrast ? Color.Gainsboro : Color.DimGray;
+                lblResult.Text = UiText.T("İptal ediliyor...", "Cancelling...");
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+
+        private void OnReadCurrent(object sender, EventArgs e)
+        {
+            string addrText = txt22Addr.Text;
+            string andText = txt22And.Text;
+            string orText = txt22Or.Text;
+            int timeoutMs = _timeoutMs;
+            RunBackground(delegate
+            {
+                int addr; string err;
+                if (!TryParseAddress(addrText, out addr, out err)) { ShowResult(err, true); return; }
+                int andMask = ParseMaskOrThrow(andText);
+                int orMask = ParseMaskOrThrow(orText);
+                RegisterRead r = _client.Read(3, addr, 1, timeoutMs);
                 int cur = ModbusTcpClient.UInt16(r.Data, 0);
                 int expected = (cur & andMask) | (orMask & (~andMask & 0xFFFF));
-                ShowResult("Mevcut: 0x" + cur.ToString("X4") + " (" + cur + ")\nBeklenen sonuç: 0x" +
+                ShowResult(UiText.T("Mevcut: ", "Current: ") + "0x" + cur.ToString("X4") + " (" + cur + ")\n" +
+                    UiText.T("Beklenen sonuç: ", "Expected result: ") + "0x" +
                     expected.ToString("X4") + " (" + expected + ")", false);
-            }
-            catch (Exception ex)
-            {
-                ShowResult(Describe(ex), true);
-            }
+            }, UiText.T("İşlem sürüyor...", "Operation in progress..."));
         }
 
         private void OnWrite(object sender, EventArgs e)
         {
-            btnWrite.Enabled = false;
-            lblResult.ForeColor = Color.DimGray;
-            lblResult.Text = "İşlem sürüyor...";
-            lblResult.Refresh();
-            try
+            int op = cmbOp.SelectedIndex;
+            string opText = Convert.ToString(cmbOp.SelectedItem);
+            string a15 = txt15Addr.Text, b15 = txt15Bits.Text;
+            string a22 = txt22Addr.Text, and22 = txt22And.Text, or22 = txt22Or.Text;
+            string r23 = txt23ReadAddr.Text, q23 = txt23ReadQty.Text;
+            string w23 = txt23WriteAddr.Text, d23 = txt23WriteData.Text;
+            RunBackground(delegate
             {
-                int op = cmbOp.SelectedIndex;
-                if (op == 0) ExecuteFc15();
-                else if (op == 1) ExecuteFc22();
-                else ExecuteFc23();
-            }
-            catch (Exception ex)
-            {
-                string msg = Describe(ex);
-                ShowResult("HATA: " + msg, true);
-                if (_log != null) _log("Gelişmiş yazma hatası: " + msg);
-            }
-            finally
-            {
-                btnWrite.Enabled = true;
-            }
+                if (op == 0) ExecuteFc15(a15, b15);
+                else if (op == 1) ExecuteFc22(a22, and22, or22);
+                else ExecuteFc23(r23, q23, w23, d23);
+            }, UiText.T("İşlem sürüyor...", "Operation in progress...") + " (" + opText + ")");
         }
 
-        private void ExecuteFc15()
+        private void ExecuteFc15(string addrText, string bitsText)
         {
             int addr, qty = 0; string err;
             bool[] bits;
-            if (!TryParseAddress(txt15Addr.Text, out addr, out err)) throw new ArgumentException(err);
-            if (!TryParseBits(txt15Bits.Text, out bits, out err)) throw new ArgumentException(err);
+            if (!TryParseAddress(addrText, out addr, out err)) throw new ArgumentException(err);
+            if (!TryParseBits(bitsText, out bits, out err)) throw new ArgumentException(err);
             qty = bits.Length;
             if (addr + qty > 65536) throw new ArgumentException("Adres alanı aşıldı: @" + addr + " için en fazla " + (65536 - addr) + " bobin.");
             byte[] packed = ModbusTcpClient.PackBits(bits);
@@ -481,12 +564,12 @@ namespace ModbusScan
             _log("FC15 sonuç: @" + addr + " x" + qty + (mismatches == 0 ? " doğrulandı" : " doğrulanamadı (" + mismatches + " fark)"));
         }
 
-        private void ExecuteFc22()
+        private void ExecuteFc22(string addrText, string andText, string orText)
         {
             int addr, andMask, orMask; string err;
-            if (!TryParseAddress(txt22Addr.Text, out addr, out err) ||
-                !TryParseMask(txt22And.Text, out andMask, out err) ||
-                !TryParseMask(txt22Or.Text, out orMask, out err)) throw new ArgumentException(err);
+            if (!TryParseAddress(addrText, out addr, out err) ||
+                !TryParseMask(andText, out andMask, out err) ||
+                !TryParseMask(orText, out orMask, out err)) throw new ArgumentException(err);
 
             RegisterRead before = _client.Read(3, addr, 1, _timeoutMs);
             int cur = ModbusTcpClient.UInt16(before.Data, 0);
@@ -506,13 +589,13 @@ namespace ModbusScan
             _log("FC22 sonuç: @" + addr + " okunan=0x" + got.ToString("X4") + (got == expected ? " doğrulandı" : " beklenen 0x" + expected.ToString("X4")));
         }
 
-        private void ExecuteFc23()
+        private void ExecuteFc23(string readAddrText, string readQtyText, string writeAddrText, string writeDataText)
         {
             int ra, rq, wa; byte[] data; string err;
-            if (!TryParseAddress(txt23ReadAddr.Text, out ra, out err) ||
-                !TryParseQuantity(txt23ReadQty.Text, 1, 125, out rq, out err) ||
-                !TryParseAddress(txt23WriteAddr.Text, out wa, out err) ||
-                !TryParseHexBytes(txt23WriteData.Text, out data, out err))
+            if (!TryParseAddress(readAddrText, out ra, out err) ||
+                !TryParseQuantity(readQtyText, 1, 125, out rq, out err) ||
+                !TryParseAddress(writeAddrText, out wa, out err) ||
+                !TryParseHexBytes(writeDataText, out data, out err))
                 throw new ArgumentException(err);
             int rqMax = 65536 - ra;
             if (rq > rqMax) throw new ArgumentException("Okuma aralığı 65535'i aşıyor.");
@@ -567,7 +650,12 @@ namespace ModbusScan
 
         private void ShowResult(string text, bool error)
         {
-            lblResult.ForeColor = error ? Color.Firebrick : Color.FromArgb(0, 110, 0);
+            if (IsHandleCreated && InvokeRequired)
+            {
+                Ui(delegate { ShowResult(text, error); });
+                return;
+            }
+            lblResult.ForeColor = error ? UiTheme.ErrorFore : UiTheme.OkFore;
             lblResult.Text = text;
         }
     }

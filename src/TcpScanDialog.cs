@@ -25,6 +25,9 @@ namespace ModbusScan
         {
             _select = select;
             BuildUi();
+            UiTheme.Apply(this);
+            UiLanguage.Apply(this);
+            Load += delegate { UiTheme.Apply(this); UiLanguage.Apply(this); };
         }
 
         private void BuildUi()
@@ -47,7 +50,7 @@ namespace ModbusScan
             txtPortEnd = AddBox("502", 474, y1, 48);
             Label note = MakeLabel("En fazla 4096 IP, 1024 port", 532, y1 + 4);
             note.SetBounds(532, y1 + 4, 160, 18);
-            note.ForeColor = Color.DimGray;
+            note.ForeColor = UiTheme.MutedFore;
 
             AddLabel("Unit ID", 12, y2 + 4);
             txtUnitStart = AddBox("1", 96, y2, 44);
@@ -59,7 +62,7 @@ namespace ModbusScan
             txtDelay = AddBox("0", 510, y2, 46);
             Label note2 = MakeLabel("Her cihazda FC03/04/01/02 @0 denenir", 12, 68);
             note2.SetBounds(12, 68, 400, 18);
-            note2.ForeColor = Color.DimGray;
+            note2.ForeColor = UiTheme.MutedFore;
 
             btnStart = new Button();
             btnStart.Text = "Taramayı Başlat";
@@ -86,7 +89,7 @@ namespace ModbusScan
 
             lblProgress = new Label();
             lblProgress.SetBounds(12, 126, 676, 18);
-            lblProgress.ForeColor = Color.DimGray;
+            lblProgress.ForeColor = UiTheme.MutedFore;
             lblProgress.Text = "Hazır. Taranacak aralığı girip Başlat'a basın.";
 
             grid = new DataGridView();
@@ -166,7 +169,7 @@ namespace ModbusScan
                 !int.TryParse(txtUnitStart.Text.Trim(), out uStart) || !int.TryParse(txtUnitEnd.Text.Trim(), out uEnd) ||
                 !int.TryParse(txtTimeout.Text.Trim(), out timeout) || !int.TryParse(txtDelay.Text.Trim(), out delay))
             {
-                lblProgress.ForeColor = Color.Firebrick;
+                lblProgress.ForeColor = UiTheme.ErrorFore;
                 lblProgress.Text = "Sayısal alanları kontrol edin (port, unit ID, ms).";
                 return;
             }
@@ -186,7 +189,7 @@ namespace ModbusScan
             }
             catch (Exception ex)
             {
-                lblProgress.ForeColor = Color.Firebrick;
+                lblProgress.ForeColor = UiTheme.ErrorFore;
                 lblProgress.Text = ex.Message;
                 return;
             }
@@ -198,7 +201,7 @@ namespace ModbusScan
             btnStart.Enabled = false;
             btnStop.Enabled = true;
             btnSelect.Enabled = false;
-            lblProgress.ForeColor = Color.DimGray;
+            lblProgress.ForeColor = UiTheme.MutedFore;
             lblProgress.Text = "Taranıyor...";
             CancellationToken token = _cts.Token;
             _worker = new Thread(delegate()
@@ -242,7 +245,7 @@ namespace ModbusScan
                     btnStart.Enabled = true;
                     btnStop.Enabled = false;
                     btnSelect.Enabled = grid.CurrentRow != null;
-                    lblProgress.ForeColor = Color.DimGray;
+                    lblProgress.ForeColor = UiTheme.MutedFore;
                     lblProgress.Text = final + " (" + grid.RowCount + " sonuç)";
                 });
             });

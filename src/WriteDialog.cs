@@ -36,6 +36,9 @@ namespace ModbusScan
 
         private bool _isCoil;
         private bool _readOnly;
+        private bool _busy;
+        private bool _closeAfterCancel;
+        private System.Threading.CancellationTokenSource _cts;
 
         /// <summary>Kullanıcı en az bir başarılı yazma yaptıysa true; ana pencere tabloyu buna göre tazeler.</summary>
         public bool WritePerformed { get; set; }
@@ -55,6 +58,9 @@ namespace ModbusScan
             _isCoil = functionCode == 1;
             _readOnly = functionCode == 2 || functionCode == 4;
             BuildUi();
+            UiTheme.Apply(this);
+            UiLanguage.Apply(this);
+            Load += delegate { UiTheme.Apply(this); UiLanguage.Apply(this); };
             RefreshPreview();
         }
 
@@ -65,7 +71,7 @@ namespace ModbusScan
 
         private void BuildUi()
         {
-            Text = "Yaz — kayıt " + DisplayAddress;
+            Text = UiText.T("Yaz — kayıt ", "Write — register ") + DisplayAddress;
             ClientSize = new Size(430, 296);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -142,11 +148,11 @@ namespace ModbusScan
             lblResult = new Label();
             lblResult.SetBounds(12, 198, 406, 34);
             lblResult.Text = "Hazır.";
-            lblResult.ForeColor = Color.Gray;
+            lblResult.ForeColor = UiTheme.MutedFore;
 
             lblHint = new Label();
             lblHint.SetBounds(12, 238, 406, 50);
-            lblHint.ForeColor = Color.DimGray;
+            lblHint.ForeColor = UiTheme.MutedFore;
             lblHint.Text = _readOnly
                 ? "Bu alan Modbus'ta salt okunur (giriş). Cihazlar buraya yazmayı genelde ILLEGAL DATA ADDRESS ile reddeder; " +
                   "değer değiştirmek için karşılık gelen holding register / coil alanına yaz."
@@ -321,12 +327,12 @@ namespace ModbusScan
             if (!TryPayload(out payload, out error))
             {
                 lblPreview.Text = error ?? "";
-                lblPreview.ForeColor = Color.Firebrick;
+                lblPreview.ForeColor = UiTheme.ErrorFore;
                 btnWrite.Enabled = false;
                 return;
             }
 
-            lblPreview.ForeColor = Color.DimGray;
+            lblPreview.ForeColor = UiTheme.MutedFore;
             btnWrite.Enabled = !_readOnly;
 
             if (_isCoil)
@@ -344,6 +350,7 @@ namespace ModbusScan
 
         private void OnWrite(object sender, EventArgs e)
         {
+            if (_busy) return;
             byte[] payload;
             string error;
             if (!TryPayload(out payload, out error))
@@ -353,38 +360,123 @@ namespace ModbusScan
             }
 
             bool wide = !_isCoil && cmbType.SelectedIndex >= 3;
-            byte usedFc = _isCoil ? (byte)5 : (wide ? (byte)16 : (byte)6);
-            Cursor previous = Cursor;
-            Cursor = Cursors.WaitCursor;
-            try
-            {
-                if (_isCoil) _client.WriteSingleCoil(_address, (payload[0] & 0xFF) == 0xFF, _timeoutMs);
-                else if (wide) _client.WriteMultipleRegisters(_address, payload, _timeoutMs);
-                else _client.WriteSingleRegister(_address, (payload[0] << 8) | payload[1], _timeoutMs);
+            bool coil = _isCoil;
+            int typeIndex = cmbType.SelectedIndex;
+            WordOrder order = (WordOrder)cmbWord.SelectedIndex;
+            byte usedFc = coil ? (byte)5 : (wide ? (byte)16 : (byte)6);
+            int address = _address;
+            int timeoutMs = _timeoutMs;
+            ModbusClient client = _client;
 
+            _busy = true;
+            _closeAfterCancel = false;
+            btnWrite.Enabled = false;
+            btnWrite.Text = UiText.T("Yazılıyor...", "Writing...");
+            lblResult.ForeColor = UiTheme.Dark || UiTheme.HighContrast ? Color.Gainsboro : Color.DimGray;
+            lblResult.Text = UiText.T("İşlem sürüyor...", "Operation in progress...");
+            System.Threading.CancellationTokenSource cts = new System.Threading.CancellationTokenSource();
+            _cts = cts;
+            client.CancelToken = cts.Token;
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool wrote = false;
+                bool ok = false;
+                bool cancelled = false;
+                string message = "";
+                try
+                {
+                    if (coil) client.WriteSingleCoil(address, (payload[0] & 0xFF) == 0xFF, timeoutMs);
+                    else if (wide) client.WriteMultipleRegisters(address, payload, timeoutMs);
+                    else client.WriteSingleRegister(address, (payload[0] << 8) | payload[1], timeoutMs);
+                    wrote = true;
+                    string readBack = ReadBack(wide ? 2 : 1, payload, typeIndex, order, coil);
+                    ok = !readBack.Contains("DOĞRULANAMADI") && !readBack.Contains("geri okunamadı");
+                    message = readBack;
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                    message = UiText.T("İptal edildi.", "Cancelled.");
+                }
+                catch (Exception ex)
+                {
+                    message = ex.Message;
+                }
+                Ui(delegate { FinishWrite(client, cts, wrote, ok, cancelled, message, usedFc); });
+            });
+        }
+
+        private void FinishWrite(ModbusClient client, System.Threading.CancellationTokenSource cts,
+            bool wrote, bool ok, bool cancelled, string message, byte usedFc)
+        {
+            if (object.ReferenceEquals(_cts, cts))
+            {
+                _cts = null;
+                try { cts.Dispose(); }
+                catch (Exception) { }
+            }
+            try { client.CancelToken = System.Threading.CancellationToken.None; }
+            catch (Exception) { }
+            if (wrote)
+            {
                 WritePerformed = true;
                 WrittenFunctionCode = usedFc;
-                string readBack = ReadBack(wide ? 2 : 1, payload);
-                ShowResult(!readBack.Contains("DOĞRULANAMADI") && !readBack.Contains("geri okunamadı"), readBack);
             }
-            catch (Exception ex)
+            _busy = false;
+            btnWrite.Text = UiText.T("Yaz ve doğrula", "Write and verify");
+            if (cancelled)
             {
-                ShowResult(false, ex.Message);
+                lblResult.ForeColor = UiTheme.MutedFore;
+                lblResult.Text = UiText.T("İptal edildi.", "Cancelled.");
+                if (wrote) RefreshPreview();
             }
-            finally
+            else ShowResult(ok, message);
+            btnWrite.Enabled = !_readOnly;
+            if (_closeAfterCancel)
             {
-                Cursor = previous;
+                _closeAfterCancel = false;
+                Close();
             }
         }
 
-        /// <summary>Yazılan kaydı geri okuyup beklenen değerle karşılaştırır ve "gelen değer" satırını hazırlar.</summary>
-        private string ReadBack(int words, byte[] expected)
+        private void Ui(Action action)
         {
             try
             {
-                byte fc = _isCoil ? (byte)1 : (byte)3;
-                RegisterRead back = _client.Read(fc, _address, _isCoil ? 1 : words, _timeoutMs);
-                if (_isCoil)
+                if (IsHandleCreated) BeginInvoke(action);
+                else action();
+            }
+            catch (Exception) { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_busy)
+            {
+                _closeAfterCancel = true;
+                System.Threading.CancellationTokenSource cts = _cts;
+                if (cts != null)
+                {
+                    try { cts.Cancel(); }
+                    catch (Exception) { }
+                }
+                e.Cancel = true;
+                lblResult.ForeColor = UiTheme.Dark || UiTheme.HighContrast ? Color.Gainsboro : Color.DimGray;
+                lblResult.Text = UiText.T("İptal ediliyor...", "Cancelling...");
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+
+        /// <summary>Yazılan kaydı geri okuyup beklenen değerle karşılaştırır ve "gelen değer" satırını hazırlar.</summary>
+        private string ReadBack(int words, byte[] expected, int typeIndex, WordOrder order, bool coil)
+        {
+            try
+            {
+                byte fc = coil ? (byte)1 : (byte)3;
+                RegisterRead back = _client.Read(fc, _address, coil ? 1 : words, _timeoutMs);
+                if (coil)
                 {
                     int bit = back.Data[0] & 1;
                     bool want = expected != null && (expected[0] & 0xFF) == 0xFF;
@@ -401,13 +493,12 @@ namespace ModbusScan
                         if (back.Data[i] != expected[i]) { matches = false; break; }
                 }
                 string suffix = matches ? " — doğrulandı" : " — DOĞRULANAMADI (beklenen " + ModbusTcpClient.ToHex(expected) + ")";
-                WordOrder order = (WordOrder)cmbWord.SelectedIndex;
                 if (words == 1)
                 {
                     int u = ModbusTcpClient.UInt16(back.Data, 0);
                     return "Geri okundu: " + hex + " = " + u + " (int16 " + ModbusTcpClient.Int16(back.Data, 0) + ")" + suffix;
                 }
-                switch (cmbType.SelectedIndex)
+                switch (typeIndex)
                 {
                     case 3: return "Geri okundu: " + hex + " = " + ModbusTcpClient.FormatFloat(ModbusTcpClient.Float32(back.Data, 0, order)) + " (" + order + ")" + suffix;
                     case 4: return "Geri okundu: " + hex + " = " + ModbusTcpClient.UInt32(back.Data, 0, order) + " (" + order + ")" + suffix;
@@ -422,9 +513,9 @@ namespace ModbusScan
 
         private void ShowResult(bool ok, string message)
         {
-            lblResult.ForeColor = ok ? Color.FromArgb(0, 128, 0) : Color.Firebrick;
-            lblResult.Text = (ok ? "OK " : "HATA ") + message;
-            if (ok) RefreshPreview();
+            lblResult.ForeColor = ok ? UiTheme.OkFore : UiTheme.ErrorFore;
+            lblResult.Text = (ok ? "OK " : (UiText.English ? "ERROR " : "HATA ")) + message;
+            if (ok && !_busy) RefreshPreview();
         }
     }
 }

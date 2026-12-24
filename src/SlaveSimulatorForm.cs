@@ -18,6 +18,9 @@ namespace ModbusScan
         {
             _log = log;
             BuildUi();
+            UiTheme.Apply(this);
+            UiLanguage.Apply(this);
+            Load += delegate { UiTheme.Apply(this); UiLanguage.Apply(this); };
             FormClosing += delegate { StopSim(); };
         }
 
@@ -53,7 +56,7 @@ namespace ModbusScan
 
             lblStatus = new Label();
             lblStatus.SetBounds(12, 42, 536, 18);
-            lblStatus.ForeColor = Color.DimGray;
+            lblStatus.ForeColor = UiTheme.MutedFore;
             lblStatus.Text = "Durduruldu. Başlat'a basın (varsayılan 127.0.0.1:1502).";
 
             lblLast = new Label();
@@ -123,13 +126,13 @@ namespace ModbusScan
             int port, unit;
             if (!int.TryParse(txtPort.Text.Trim(), out port) || port < 1 || port > 65535)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Port 1..65535 olmalı.";
                 return;
             }
             if (!int.TryParse(txtUnit.Text.Trim(), out unit) || unit < 1 || unit > 247)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Unit ID 1..247 olmalı.";
                 return;
             }
@@ -150,13 +153,13 @@ namespace ModbusScan
                 btnStop.Enabled = true;
                 txtPort.Enabled = false;
                 txtUnit.Enabled = false;
-                lblStatus.ForeColor = Color.FromArgb(0, 110, 0);
+                lblStatus.ForeColor = UiTheme.OkFore;
                 lblStatus.Text = "Çalışıyor: " + port + " (Unit ID " + unit + ") · FC01/02/03/04/05/06/15/16/22/23";
                 if (_log != null) _log("Slave simülatör başladı: port " + port + ", Unit ID " + unit);
             }
             catch (Exception ex)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Başlatılamadı: " + ex.Message;
             }
         }
@@ -175,7 +178,7 @@ namespace ModbusScan
             if (txtUnit != null) txtUnit.Enabled = true;
             if (lblStatus != null)
             {
-                lblStatus.ForeColor = Color.DimGray;
+                lblStatus.ForeColor = UiTheme.MutedFore;
                 lblStatus.Text = "Durduruldu. Toplam " + count + " istek işlendi.";
             }
             if (_log != null) _log("Slave simülatör durdu: " + count + " istek");
@@ -186,14 +189,14 @@ namespace ModbusScan
             ModbusSlaveSimulator sim = _sim;
             if (sim == null || !sim.IsRunning)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Önce simülatörü başlatın.";
                 return;
             }
             int addr;
             if (!int.TryParse(txtAddress.Text.Trim(), out addr) || addr < 0 || addr > 65535)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Adres 0..65535 olmalı.";
                 return;
             }
@@ -206,7 +209,7 @@ namespace ModbusScan
                 ok = int.TryParse(vt, out val);
             if (!ok || val < 0 || val > 65535)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Değer 0..65535 veya 0x0000..0xFFFF olmalı.";
                 return;
             }
@@ -217,7 +220,7 @@ namespace ModbusScan
                 sim.Coils[addr] = val != 0;
                 sim.DiscreteInputs[addr] = val != 0;
             }
-            lblStatus.ForeColor = Color.DimGray;
+            lblStatus.ForeColor = UiTheme.MutedFore;
             lblStatus.Text = "Adres " + addr + " = " + val + " (0x" + val.ToString("X4") + ") holding/input/coil/discrete olarak ayarlandı.";
         }
 
@@ -226,7 +229,7 @@ namespace ModbusScan
             ModbusSlaveSimulator sim = _sim;
             if (sim == null || !sim.IsRunning)
             {
-                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.ForeColor = UiTheme.ErrorFore;
                 lblStatus.Text = "Önce simülatörü başlatın.";
                 return;
             }
@@ -240,7 +243,7 @@ namespace ModbusScan
                     sim.DiscreteInputs[i] = (i % 3) == 0;
                 }
             }
-            lblStatus.ForeColor = Color.DimGray;
+            lblStatus.ForeColor = UiTheme.MutedFore;
             lblStatus.Text = "Örnek veriler 0..15 adreslerine yüklendi (holding: 1234, 5678, 1000, 2000, 104...).";
         }
 

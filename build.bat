@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-set VERSION=0.37.0
+set VERSION=0.38.0
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 if not exist "%CSC%" set CSC=C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe
 if not exist "%CSC%" (
@@ -29,6 +29,7 @@ echo [1/4] ModbusScan.exe derleniyor...
   src\ModbusTcp.cs src\ModbusRtu.cs src\Updater.cs src\ModbusFeatures.cs ^
   src\FrameMonitorForm.cs src\AdvancedWriteDialog.cs src\AutoPollForm.cs src\ProfilesDialog.cs ^
   src\TcpScanDialog.cs src\ModbusSlaveSimulator.cs src\SlaveSimulatorForm.cs ^
+  src\UiTheme.cs src\UiText.cs src\UiLanguage.cs src\MultiDeviceMonitor.cs src\MultiDeviceForm.cs ^
   src\WriteDialog.cs src\MainForm.cs src\Program.cs ^
   src\BacNetIpClient.cs src\BacNetNodeDialog.cs src\NLogBootstrap.cs src\BacNetConnectionDialog.cs src\BacNetUiTheme.cs src\BacNetDeviceBrowserForm.cs src\BacNetObjectPropertiesForm.cs src\CommissioningRecord.cs ^
   src\BACnet\BacNetDevice.cs src\BACnet\BacNetEnums.cs src\BACnet\BacNetListener.cs src\BACnet\BacNetResponse.cs src\BACnet\BacNetServices.cs src\BACnet\ByteConverter.cs ^
@@ -47,7 +48,7 @@ echo [2/4] SelfTest.exe (Modbus kendi kendine test) derleniyor...
 "%CSC%" /nologo /target:exe /optimize+ ^
   /reference:System.dll /reference:System.Management.dll ^
   /out:dist\SelfTest.exe ^
-  src\ModbusTcp.cs src\ModbusRtu.cs src\Updater.cs src\ModbusFeatures.cs src\ModbusSlaveSimulator.cs tools\SelfTest.cs
+  src\ModbusTcp.cs src\ModbusRtu.cs src\Updater.cs src\ModbusFeatures.cs src\ModbusSlaveSimulator.cs src\UiText.cs src\MultiDeviceMonitor.cs tools\SelfTest.cs
 if errorlevel 1 exit /b 1
 
 echo [3/4] BacNetSelfTest.exe (BACnet/IP protokol testleri) derleniyor...
