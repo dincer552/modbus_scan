@@ -19,9 +19,19 @@ namespace ModbusScan
         private Button _discoverButton;
         private Button _readObjectsButton;
         private Button _openButton;
+        private Button _cancelButton;
+        private Button _readValuesButton;
         private Label _status;
+        private TextBox _objectSearch;
+        private ComboBox _objectTypeFilter;
+        private NumericUpDown _deviceIdLow;
+        private NumericUpDown _deviceIdHigh;
+        private NumericUpDown _scanDuration;
+        private readonly List<BacNetObject> _allObjects = new List<BacNetObject>();
+        private volatile bool _cancelRequested;
         private bool _busy;
         private bool _bindingDevices;
+        private bool _bindingObjects;
         private uint _selectedDeviceId;
 
         public BacNetDeviceBrowserForm(BacNetIpClient client, int timeoutMs)
@@ -34,49 +44,96 @@ namespace ModbusScan
 
         private void BuildUi()
         {
-            Text = "BACnet/IP · Cihaz ve nesne listesi";
-            ClientSize = new Size(900, 620);
-            MinimumSize = new Size(760, 500);
+            Text = "BACnet/IP · Cihaz ve nokta keşfi";
+            ClientSize = new Size(1120, 720);
+            MinimumSize = new Size(920, 620);
             StartPosition = FormStartPosition.CenterParent;
-            Font = new Font("Segoe UI", 9f);
+            Font = new Font("Segoe UI", 8.5f);
 
             Panel toolbar = new Panel();
             toolbar.Dock = DockStyle.Top;
-            toolbar.Height = 48;
+            toolbar.Height = 94;
 
             _discoverButton = new Button();
-            _discoverButton.Text = "Who-Is ile cihazları tara";
-            _discoverButton.SetBounds(10, 9, 170, 29);
+            _discoverButton.Text = "Cihazları tara";
+            _discoverButton.SetBounds(10, 8, 142, 28);
             _discoverButton.Click += delegate { DiscoverDevices(); };
             toolbar.Controls.Add(_discoverButton);
 
+            _cancelButton = new Button();
+            _cancelButton.Text = "Durdur";
+            _cancelButton.SetBounds(158, 8, 78, 28);
+            _cancelButton.Enabled = false;
+            _cancelButton.Click += delegate
+            {
+                _cancelRequested = true;
+                _status.Text = "Tarama durduruluyor…";
+                _status.ForeColor = Color.DarkOrange;
+            };
+            toolbar.Controls.Add(_cancelButton);
+
             _readObjectsButton = new Button();
             _readObjectsButton.Text = "Nesneleri getir";
-            _readObjectsButton.SetBounds(188, 9, 110, 29);
+            _readObjectsButton.SetBounds(242, 8, 112, 28);
             _readObjectsButton.Enabled = false;
             _readObjectsButton.Click += delegate { LoadSelectedObjects(); };
             toolbar.Controls.Add(_readObjectsButton);
 
+            _readValuesButton = new Button();
+            _readValuesButton.Text = "Görünen değerleri oku";
+            _readValuesButton.SetBounds(360, 8, 158, 28);
+            _readValuesButton.Enabled = false;
+            _readValuesButton.Click += delegate { ReadVisibleValues(); };
+            toolbar.Controls.Add(_readValuesButton);
+
             _openButton = new Button();
             _openButton.Text = "Özellikleri aç";
-            _openButton.SetBounds(306, 9, 110, 29);
+            _openButton.SetBounds(524, 8, 112, 28);
             _openButton.Enabled = false;
             _openButton.Click += delegate { OpenSelectedObject(); };
             toolbar.Controls.Add(_openButton);
 
             _status = new Label();
             _status.Text = "BACnet/IP ağı hazır.";
-            _status.SetBounds(430, 13, 450, 22);
+            _status.SetBounds(646, 12, 420, 20);
             _status.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _status.ForeColor = Color.DimGray;
             toolbar.Controls.Add(_status);
 
+            Label lowLabel = new Label();
+            lowLabel.Text = "Device ID başlangıç";
+            lowLabel.SetBounds(12, 54, 118, 20);
+            toolbar.Controls.Add(lowLabel);
+            _deviceIdLow = CreateNumber(0, 4194303, 0, 132, 50, 104);
+            toolbar.Controls.Add(_deviceIdLow);
+
+            Label highLabel = new Label();
+            highLabel.Text = "Bitiş";
+            highLabel.SetBounds(250, 54, 42, 20);
+            toolbar.Controls.Add(highLabel);
+            _deviceIdHigh = CreateNumber(0, 4194303, 4194303, 292, 50, 112);
+            toolbar.Controls.Add(_deviceIdHigh);
+
+            Label durationLabel = new Label();
+            durationLabel.Text = "Tarama süresi (ms)";
+            durationLabel.SetBounds(420, 54, 118, 20);
+            toolbar.Controls.Add(durationLabel);
+            _scanDuration = CreateNumber(100, 120000, _timeoutMs, 540, 50, 100);
+            _scanDuration.Increment = 500;
+            toolbar.Controls.Add(_scanDuration);
+
+            Label rangeNote = new Label();
+            rangeNote.Text = "BACnet Device ID aralığı 0–4.194.303";
+            rangeNote.SetBounds(660, 54, 270, 20);
+            rangeNote.ForeColor = Color.Gray;
+            toolbar.Controls.Add(rangeNote);
+
             SplitContainer split = new SplitContainer();
             split.Dock = DockStyle.Fill;
             split.Orientation = Orientation.Horizontal;
-            split.SplitterDistance = 190;
-            split.Panel1MinSize = 120;
-            split.Panel2MinSize = 180;
+            split.SplitterDistance = 205;
+            split.Panel1MinSize = 130;
+            split.Panel2MinSize = 220;
 
             _deviceGrid = CreateGrid();
             _deviceGrid.Dock = DockStyle.Fill;
@@ -85,8 +142,8 @@ namespace ModbusScan
             _deviceGrid.Columns.Add("Vendor", "Vendor ID");
             _deviceGrid.Columns.Add("Apdu", "Max APDU");
             _deviceGrid.Columns.Add("Segmentation", "Segmentation");
-            _deviceGrid.Columns[0].Width = 110;
-            _deviceGrid.Columns[1].Width = 180;
+            _deviceGrid.Columns[0].Width = 120;
+            _deviceGrid.Columns[1].Width = 190;
             _deviceGrid.Columns[2].Width = 100;
             _deviceGrid.Columns[3].Width = 100;
             _deviceGrid.Columns[4].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
@@ -95,22 +152,48 @@ namespace ModbusScan
 
             Panel objectHeader = new Panel();
             objectHeader.Dock = DockStyle.Top;
-            objectHeader.Height = 30;
+            objectHeader.Height = 44;
+
             Label objectLabel = new Label();
-            objectLabel.Text = "Seçilen cihazın BACnet nesneleri (Object_List)";
-            objectLabel.SetBounds(8, 5, 600, 20);
+            objectLabel.Text = "Cihaz nesneleri / noktalar";
+            objectLabel.SetBounds(8, 12, 205, 20);
             objectHeader.Controls.Add(objectLabel);
+
+            Label searchLabel = new Label();
+            searchLabel.Text = "Ara";
+            searchLabel.SetBounds(220, 12, 30, 20);
+            objectHeader.Controls.Add(searchLabel);
+
+            _objectSearch = new TextBox();
+            _objectSearch.SetBounds(252, 9, 190, 24);
+            _objectSearch.TextChanged += delegate { ApplyObjectFilters(); };
+            objectHeader.Controls.Add(_objectSearch);
+
+            Label typeLabel = new Label();
+            typeLabel.Text = "Nesne türü";
+            typeLabel.SetBounds(456, 12, 66, 20);
+            objectHeader.Controls.Add(typeLabel);
+
+            _objectTypeFilter = new ComboBox();
+            _objectTypeFilter.DropDownStyle = ComboBoxStyle.DropDownList;
+            _objectTypeFilter.SetBounds(526, 9, 190, 24);
+            _objectTypeFilter.Items.Add("Tüm türler");
+            _objectTypeFilter.SelectedIndex = 0;
+            _objectTypeFilter.SelectedIndexChanged += delegate { ApplyObjectFilters(); };
+            objectHeader.Controls.Add(_objectTypeFilter);
 
             _objectGrid = CreateGrid();
             _objectGrid.Dock = DockStyle.Fill;
             _objectGrid.Columns.Add("ObjectId", "Nesne kimliği");
             _objectGrid.Columns.Add("ObjectType", "Nesne türü");
             _objectGrid.Columns.Add("Instance", "Instance");
-            _objectGrid.Columns.Add("Hint", "Açıklama");
-            _objectGrid.Columns[0].Width = 180;
-            _objectGrid.Columns[1].Width = 230;
+            _objectGrid.Columns.Add("PresentValue", "Present Value");
+            _objectGrid.Columns.Add("Hint", "İşlem");
+            _objectGrid.Columns[0].Width = 150;
+            _objectGrid.Columns[1].Width = 205;
             _objectGrid.Columns[2].Width = 100;
-            _objectGrid.Columns[3].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            _objectGrid.Columns[3].Width = 190;
+            _objectGrid.Columns[4].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             _objectGrid.CellDoubleClick += delegate(object sender, DataGridViewCellEventArgs e) { OpenSelectedObject(); };
             _objectGrid.SelectionChanged += delegate
             {
@@ -122,6 +205,21 @@ namespace ModbusScan
 
             Controls.Add(split);
             Controls.Add(toolbar);
+            FormClosing += delegate { _cancelRequested = true; };
+            BacNetUiTheme.ApplyStage(this, 2, "Cihaz tarama ve nokta listesi",
+                "Who-Is keşfi, Device ID aralığı, Object_List, filtreleme ve toplu Present Value okuma.");
+        }
+
+        private static NumericUpDown CreateNumber(decimal minimum, decimal maximum, decimal value,
+            int x, int y, int width)
+        {
+            NumericUpDown number = new NumericUpDown();
+            number.Minimum = minimum;
+            number.Maximum = maximum;
+            number.Value = value < minimum ? minimum : (value > maximum ? maximum : value);
+            number.ThousandsSeparator = true;
+            number.SetBounds(x, y, width, 24);
+            return number;
         }
 
         private static DataGridView CreateGrid()
@@ -142,14 +240,27 @@ namespace ModbusScan
 
         private void DiscoverDevices()
         {
-            RunWork("BACnet Who-Is gönderiliyor…", delegate
+            uint low = (uint)_deviceIdLow.Value;
+            uint high = (uint)_deviceIdHigh.Value;
+            int duration = (int)_scanDuration.Value;
+            try { BacNetIpClient.ValidateWhoIsRange(low, high); }
+            catch (Exception ex)
             {
-                return _client.WhoIs(_timeoutMs);
+                _status.Text = ex.Message;
+                _status.ForeColor = Color.Firebrick;
+                return;
+            }
+
+            _cancelRequested = false;
+            RunWork("Who-Is gönderiliyor · Device ID " + low + "–" + high + "…", delegate
+            {
+                return _client.WhoIs(duration, low, high, delegate { return _cancelRequested; });
             }, delegate(List<BacNetRemoteDeviceInfo> devices)
             {
                 _bindingDevices = true;
                 _deviceGrid.Rows.Clear();
                 _objectGrid.Rows.Clear();
+                _allObjects.Clear();
                 _selectedDeviceId = 0;
                 foreach (BacNetRemoteDeviceInfo device in devices)
                 {
@@ -162,9 +273,11 @@ namespace ModbusScan
                     _deviceGrid.Rows[rowIndex].Tag = device;
                 }
                 _bindingDevices = false;
-                _status.Text = devices.Count + " BACnet cihazı bulundu.";
+                _status.Text = (_cancelRequested ? "Tarama durduruldu · " : "Tarama tamamlandı · ") +
+                    devices.Count + " BACnet cihazı bulundu.";
                 _status.ForeColor = devices.Count == 0 ? Color.Firebrick : Color.DarkGreen;
                 _readObjectsButton.Enabled = devices.Count > 0;
+                _readValuesButton.Enabled = false;
                 _openButton.Enabled = false;
                 if (devices.Count > 0)
                 {
@@ -207,18 +320,140 @@ namespace ModbusScan
                 return _client.ReadObjectList(device.InstanceNumber, _timeoutMs);
             }, delegate(List<BacNetObject> objects)
             {
-                _objectGrid.Rows.Clear();
-                foreach (BacNetObject obj in objects)
-                {
-                    string type = obj.ObjectType.ToString().Replace("OBJECT_", "");
-                    string id = GetObjectTypeCode(obj.ObjectType) + ":" + obj.ObjectId;
-                    int rowIndex = _objectGrid.Rows.Add(id, type, obj.ObjectId.ToString(), "Çift tık: özellikler");
-                    _objectGrid.Rows[rowIndex].Tag = obj;
-                }
+                _allObjects.Clear();
+                _allObjects.AddRange(objects);
+                RebuildObjectTypeFilter();
+                ApplyObjectFilters();
                 _status.Text = "Device " + device.InstanceNumber + " · " + objects.Count + " nesne listelendi.";
                 _status.ForeColor = Color.DarkGreen;
-                _openButton.Enabled = objects.Count > 0;
             });
+        }
+
+        private void RebuildObjectTypeFilter()
+        {
+            string previous = _objectTypeFilter.SelectedItem as string;
+            _objectTypeFilter.Items.Clear();
+            _objectTypeFilter.Items.Add("Tüm türler");
+            List<string> types = new List<string>();
+            foreach (BacNetObject obj in _allObjects)
+            {
+                string type = obj.ObjectType.ToString().Replace("OBJECT_", "");
+                if (!types.Contains(type)) types.Add(type);
+            }
+            types.Sort();
+            foreach (string type in types) _objectTypeFilter.Items.Add(type);
+            int selected = _objectTypeFilter.Items.IndexOf(previous);
+            _objectTypeFilter.SelectedIndex = selected >= 0 ? selected : 0;
+        }
+
+        private void ApplyObjectFilters()
+        {
+            if (_objectGrid == null) return;
+            _bindingObjects = true;
+            _objectGrid.Rows.Clear();
+            string search = (_objectSearch.Text ?? "").Trim();
+            string selectedType = _objectTypeFilter.SelectedItem as string;
+            foreach (BacNetObject obj in _allObjects)
+            {
+                string type = obj.ObjectType.ToString().Replace("OBJECT_", "");
+                string id = GetObjectTypeCode(obj.ObjectType) + ":" + obj.ObjectId;
+                if (!String.IsNullOrEmpty(selectedType) && selectedType != "Tüm türler" && type != selectedType)
+                    continue;
+                if (search.Length > 0 &&
+                    id.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    type.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    obj.ObjectId.ToString().IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+
+                int rowIndex = _objectGrid.Rows.Add(id, type, obj.ObjectId.ToString(), "—", "Çift tık: özellikler");
+                _objectGrid.Rows[rowIndex].Tag = obj;
+            }
+            _bindingObjects = false;
+            _readValuesButton.Enabled = !_busy && _objectGrid.Rows.Count > 0;
+            _openButton.Enabled = !_busy && SelectedObject() != null;
+            if (_status != null && _objectGrid.Rows.Count != _allObjects.Count)
+                _status.Text = _objectGrid.Rows.Count + " / " + _allObjects.Count + " nesne gösteriliyor.";
+        }
+
+        private void ReadVisibleValues()
+        {
+            if (_busy) return;
+            List<BacNetObject> visible = new List<BacNetObject>();
+            foreach (DataGridViewRow row in _objectGrid.Rows)
+            {
+                BacNetObject obj = row.Tag as BacNetObject;
+                if (obj != null) visible.Add(obj);
+            }
+            if (visible.Count == 0) return;
+
+            _cancelRequested = false;
+            _busy = true;
+            _discoverButton.Enabled = false;
+            _readObjectsButton.Enabled = false;
+            _readValuesButton.Enabled = false;
+            _openButton.Enabled = false;
+            _cancelButton.Enabled = true;
+            _status.Text = "Present Value okunuyor: 0 / " + visible.Count;
+            _status.ForeColor = Color.RoyalBlue;
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                int completed = 0;
+                foreach (BacNetObject obj in visible)
+                {
+                    if (_cancelRequested) break;
+                    string valueText = "Okunamadı";
+                    try
+                    {
+                        BacNetProperty property = _client.ReadPropertyRaw(_selectedDeviceId,
+                            GetObjectTypeCode(obj.ObjectType) + ":" + obj.ObjectId,
+                            BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE,
+                            Math.Min(_timeoutMs, 1500));
+                        if (property != null && property.Values != null && property.Values.Count > 0)
+                            valueText = BacNetIpClient.FormatValue(property.Values[0]);
+                        else
+                            valueText = "Değer yok";
+                    }
+                    catch (Exception ex)
+                    {
+                        valueText = "Hata: " + ShortStatus(ex.Message);
+                    }
+                    completed++;
+                    string result = valueText;
+                    Ui(delegate
+                    {
+                        foreach (DataGridViewRow row in _objectGrid.Rows)
+                        {
+                            if (Object.ReferenceEquals(row.Tag, obj))
+                            {
+                                row.Cells["PresentValue"].Value = result;
+                                break;
+                            }
+                        }
+                        _status.Text = "Present Value okunuyor: " + completed + " / " + visible.Count;
+                    });
+                }
+
+                Ui(delegate
+                {
+                    _busy = false;
+                    _discoverButton.Enabled = true;
+                    _readObjectsButton.Enabled = SelectedDevice() != null;
+                    _readValuesButton.Enabled = _objectGrid.Rows.Count > 0;
+                    _openButton.Enabled = SelectedObject() != null;
+                    _cancelButton.Enabled = false;
+                    _status.Text = (_cancelRequested ? "Okuma durduruldu · " : "Okuma tamamlandı · ") +
+                        completed + " / " + visible.Count + " nokta işlendi.";
+                    _status.ForeColor = _cancelRequested ? Color.DarkOrange : Color.DarkGreen;
+                });
+            });
+        }
+
+        private static string ShortStatus(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return "yanıt yok";
+            value = value.Replace("\\r", " ").Replace("\\n", " ");
+            return value.Length > 36 ? value.Substring(0, 36) + "…" : value;
         }
 
         private void OpenSelectedObject()
@@ -241,7 +476,9 @@ namespace ModbusScan
             _busy = true;
             _discoverButton.Enabled = false;
             _readObjectsButton.Enabled = false;
+            _readValuesButton.Enabled = false;
             _openButton.Enabled = false;
+            _cancelButton.Enabled = true;
             _status.Text = message;
             _status.ForeColor = Color.RoyalBlue;
 
@@ -256,7 +493,9 @@ namespace ModbusScan
                 {
                     _busy = false;
                     _discoverButton.Enabled = true;
+                    _cancelButton.Enabled = false;
                     _readObjectsButton.Enabled = SelectedDevice() != null;
+                    _readValuesButton.Enabled = _objectGrid.Rows.Count > 0;
                     _openButton.Enabled = SelectedObject() != null;
                     if (error != null)
                     {
