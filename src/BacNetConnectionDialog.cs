@@ -99,6 +99,7 @@ namespace ModbusScan
 
             AcceptButton = btnConnect;
             CancelButton = btnCancel;
+            BacNetUiTheme.ApplyCompact(this);
         }
 
         private static Label MakeLabel(string text, int x, int y, int width)
