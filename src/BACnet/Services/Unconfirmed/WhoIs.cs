@@ -13,13 +13,13 @@ namespace ModbusScan.BACnet.Services.Unconfirmed
         public BacNetUInt LowLimit { get; set; }
         public BacNetUInt HighLimit { get; set; }
 
-        public WhoIs(UInt16 startAddress = UInt16.MinValue, UInt16 endAddress = UInt16.MaxValue)
+        public WhoIs(uint startAddress = 0, uint endAddress = 4194303)
         {
-            if (startAddress <= endAddress && endAddress != UInt16.MaxValue)
-            {
-                LowLimit = new BacNetUInt { Value = startAddress };
-                HighLimit = new BacNetUInt { Value = endAddress };
-            }
+            const uint maximumInstance = 4194303;
+            if (startAddress > maximumInstance || endAddress > maximumInstance || startAddress > endAddress)
+                throw new ArgumentOutOfRangeException("startAddress", "Who-Is Device ID sınırları 0..4194303 olmalı.");
+            LowLimit = new BacNetUInt { Value = startAddress };
+            HighLimit = new BacNetUInt { Value = endAddress };
             /*ServiceNumber = (byte) BacNetEnums.BACNET_UNCONFIRMED_SERVICE.SERVICE_UNCONFIRMED_WHO_IS;
             if (startAddress != UInt16.MinValue && endAddress != UInt16.MaxValue)
             {
