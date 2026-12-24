@@ -28,6 +28,10 @@ namespace ModbusScan
         private Label lblError;
         private Button btnConnect;
         private Button btnCancel;
+        private readonly string _preferredLocalAddress;
+        private readonly string _preferredSubnetMask;
+        private readonly int _preferredUdpPort;
+        private readonly int _preferredTimeoutMs;
 
         public IPAddress LocalAddress { get; private set; }
         public IPAddress SubnetMask { get; private set; }
@@ -35,7 +39,16 @@ namespace ModbusScan
         public int TimeoutMs { get; private set; }
 
         public BacNetConnectionDialog()
+            : this("", "", 47808, 3000)
         {
+        }
+
+        public BacNetConnectionDialog(string localAddress, string subnetMask, int udpPort, int timeoutMs)
+        {
+            _preferredLocalAddress = localAddress ?? "";
+            _preferredSubnetMask = subnetMask ?? "";
+            _preferredUdpPort = udpPort >= 1 && udpPort <= 65535 ? udpPort : 47808;
+            _preferredTimeoutMs = timeoutMs >= 100 && timeoutMs <= 120000 ? timeoutMs : 3000;
             BuildUi();
             LoadInterfaces();
         }
@@ -64,13 +77,13 @@ namespace ModbusScan
 
             Controls.Add(MakeLabel("UDP port", 16, 91, 130));
             txtPort = new TextBox();
-            txtPort.Text = "47808";
+            txtPort.Text = _preferredUdpPort.ToString();
             txtPort.SetBounds(150, 87, 100, 24);
             Controls.Add(txtPort);
 
             Controls.Add(MakeLabel("Yanıt zaman aşımı (ms)", 276, 91, 150));
             txtTimeout = new TextBox();
-            txtTimeout.Text = "3000";
+            txtTimeout.Text = _preferredTimeoutMs.ToString();
             txtTimeout.SetBounds(430, 87, 110, 24);
             Controls.Add(txtTimeout);
 
@@ -149,7 +162,21 @@ namespace ModbusScan
             }
 
             if (cmbInterface.Items.Count > 0)
-                cmbInterface.SelectedIndex = 0;
+            {
+                int selected = 0;
+                for (int i = 0; i < cmbInterface.Items.Count; i++)
+                {
+                    InterfaceChoice choice = cmbInterface.Items[i] as InterfaceChoice;
+                    if (choice != null &&
+                        String.Equals(choice.Address.ToString(), _preferredLocalAddress, StringComparison.OrdinalIgnoreCase) &&
+                        (_preferredSubnetMask.Length == 0 || String.Equals(choice.Mask.ToString(), _preferredSubnetMask, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        selected = i;
+                        break;
+                    }
+                }
+                cmbInterface.SelectedIndex = selected;
+            }
             else
                 lblError.Text = "Etkin IPv4 ağ arayüzü bulunamadı.";
         }

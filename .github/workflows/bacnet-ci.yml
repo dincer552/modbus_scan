@@ -3,6 +3,7 @@ name: bacnet-ci
 on:
   push:
     branches:
+      - main
       - feature/bacnet-ip-workflow
   pull_request:
     branches:

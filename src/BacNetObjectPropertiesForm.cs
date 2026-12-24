@@ -127,7 +127,28 @@ namespace ModbusScan
                 new PropertySpec("State Text", BacNetEnums.BACNET_PROPERTY_ID.PROP_STATE_TEXT),
                 new PropertySpec("Polarity", BacNetEnums.BACNET_PROPERTY_ID.PROP_POLARITY),
                 new PropertySpec("Priority Array", BacNetEnums.BACNET_PROPERTY_ID.PROP_PRIORITY_ARRAY),
-                new PropertySpec("Relinquish Default", BacNetEnums.BACNET_PROPERTY_ID.PROP_RELINQUISH_DEFAULT)
+                new PropertySpec("Relinquish Default", BacNetEnums.BACNET_PROPERTY_ID.PROP_RELINQUISH_DEFAULT),
+                new PropertySpec("Application Software Version", BacNetEnums.BACNET_PROPERTY_ID.PROP_APPLICATION_SOFTWARE_VERSION),
+                new PropertySpec("Firmware Revision", BacNetEnums.BACNET_PROPERTY_ID.PROP_FIRMWARE_REVISION),
+                new PropertySpec("Location", BacNetEnums.BACNET_PROPERTY_ID.PROP_LOCATION),
+                new PropertySpec("Minimum Present Value", BacNetEnums.BACNET_PROPERTY_ID.PROP_MIN_PRES_VALUE),
+                new PropertySpec("Maximum Present Value", BacNetEnums.BACNET_PROPERTY_ID.PROP_MAX_PRES_VALUE),
+                new PropertySpec("High Limit", BacNetEnums.BACNET_PROPERTY_ID.PROP_HIGH_LIMIT),
+                new PropertySpec("Low Limit", BacNetEnums.BACNET_PROPERTY_ID.PROP_LOW_LIMIT),
+                new PropertySpec("Resolution", BacNetEnums.BACNET_PROPERTY_ID.PROP_RESOLUTION),
+                new PropertySpec("COV Increment", BacNetEnums.BACNET_PROPERTY_ID.PROP_COV_INCREMENT),
+                new PropertySpec("Limit Enable", BacNetEnums.BACNET_PROPERTY_ID.PROP_LIMIT_ENABLE),
+                new PropertySpec("Ack Required", BacNetEnums.BACNET_PROPERTY_ID.PROP_ACK_REQUIRED),
+                new PropertySpec("Notify Type", BacNetEnums.BACNET_PROPERTY_ID.PROP_NOTIFY_TYPE),
+                new PropertySpec("Event Enable", BacNetEnums.BACNET_PROPERTY_ID.PROP_EVENT_ENABLE),
+                new PropertySpec("Alarm Value", BacNetEnums.BACNET_PROPERTY_ID.PROP_ALARM_VALUE),
+                new PropertySpec("Priority", BacNetEnums.BACNET_PROPERTY_ID.PROP_PRIORITY),
+                new PropertySpec("Priority For Writing", BacNetEnums.BACNET_PROPERTY_ID.PROP_PRIORITY_FOR_WRITING),
+                new PropertySpec("Vendor Name", BacNetEnums.BACNET_PROPERTY_ID.PROP_VENDOR_NAME),
+                new PropertySpec("Vendor Identifier", BacNetEnums.BACNET_PROPERTY_ID.PROP_VENDOR_IDENTIFIER),
+                new PropertySpec("Protocol Version", BacNetEnums.BACNET_PROPERTY_ID.PROP_PROTOCOL_VERSION),
+                new PropertySpec("Protocol Revision", BacNetEnums.BACNET_PROPERTY_ID.PROP_PROTOCOL_REVISION),
+                new PropertySpec("System Status", BacNetEnums.BACNET_PROPERTY_ID.PROP_SYSTEM_STATUS)
             };
         }
 

@@ -31,6 +31,9 @@ namespace ModbusScan
         private Button btnConnect, btnDisconnect, btnRead, btnClear;
         private Button btnBacnetNode, btnBacnetBrowse;
         private int _bacnetTimeoutMs = 3000;
+        private string _bacnetLocalIp = "";
+        private string _bacnetSubnetMask = "";
+        private int _bacnetUdpPort = 47808;
 
         // BACnet IP okuma kontrolleri
         private Label lblBacnetObjectType, lblBacnetObjectInstance, lblBacnetProperty;
@@ -129,7 +132,11 @@ namespace ModbusScan
                     string val = parts[1].Trim();
                     switch (key)
                     {
-                        case "mode": cmbMode.SelectedIndex = val == "RS485" ? 1 : 0; break;
+                        case "mode": cmbMode.SelectedIndex = val == "RS485" ? 1 : (val == "BACnet IP" ? 2 : 0); break;
+                        case "bacnetlocalip": _bacnetLocalIp = val; break;
+                        case "bacnetsubnet": _bacnetSubnetMask = val; break;
+                        case "bacnetudpport": { int parsedPort; if (int.TryParse(val, out parsedPort) && parsedPort >= 1 && parsedPort <= 65535) _bacnetUdpPort = parsedPort; break; }
+                        case "bacnettimeout": { int parsedTimeout; if (int.TryParse(val, out parsedTimeout) && parsedTimeout >= 100 && parsedTimeout <= 120000) _bacnetTimeoutMs = parsedTimeout; break; }
                         case "ip": txtIp.Text = val; break;
                         case "port": txtPort.Text = val; break;
                         case "unit": txtUnit.Text = val; break;
@@ -216,7 +223,11 @@ namespace ModbusScan
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 List<string> lines = new List<string>
                 {
-                    "mode=" + (SelectedIsRtu() ? "RS485" : "TCP"),
+                    "mode=" + (SelectedIsRtu() ? "RS485" : (SelectedIsBacnet() ? "BACnet IP" : "TCP")),
+                    "bacnetlocalip=" + _bacnetLocalIp,
+                    "bacnetsubnet=" + _bacnetSubnetMask,
+                    "bacnetudpport=" + _bacnetUdpPort.ToString(CultureInfo.InvariantCulture),
+                    "bacnettimeout=" + _bacnetTimeoutMs.ToString(CultureInfo.InvariantCulture),
                     "ip=" + txtIp.Text.Trim(),
                     "port=" + txtPort.Text.Trim(),
                     "unit=" + txtUnit.Text.Trim(),
@@ -249,6 +260,7 @@ namespace ModbusScan
         public MainForm()
         {
             BuildUi();
+            FormClosing += delegate { SaveSettings(); };
             LoadDefinitions();
             LoadSettings();
             ApplyMode();
@@ -1398,7 +1410,13 @@ namespace ModbusScan
             lblStop.Visible = rtu;
             cmbStop.Visible = rtu;
 
-            // BACnet kendi bağlantı ve tarama pencerelerini kullanır.
+            // BACnet bağlantısı yerel arayüz seçen ayrı pencerede yapılır; eski gömülü alanlar kullanılmaz.
+            if (lblBacnetObjectType != null) lblBacnetObjectType.Visible = false;
+            if (cmbBacnetObjectType != null) cmbBacnetObjectType.Visible = false;
+            if (lblBacnetObjectInstance != null) lblBacnetObjectInstance.Visible = false;
+            if (txtBacnetObjectInstance != null) txtBacnetObjectInstance.Visible = false;
+            if (lblBacnetProperty != null) lblBacnetProperty.Visible = false;
+            if (cmbBacnetProperty != null) cmbBacnetProperty.Visible = false;
             lblBacnetSubnet.Visible = false;
             txtBacnetSubnet.Visible = false;
             lblBacnetObject.Visible = false;
@@ -1668,7 +1686,8 @@ namespace ModbusScan
                 }
                 else if (bacnet)
                 {
-                    using (BacNetConnectionDialog dialog = new BacNetConnectionDialog())
+                    using (BacNetConnectionDialog dialog = new BacNetConnectionDialog(
+                        _bacnetLocalIp, _bacnetSubnetMask, _bacnetUdpPort, _bacnetTimeoutMs))
                     {
                         if (dialog.ShowDialog(this) != DialogResult.OK)
                         {
@@ -1677,6 +1696,9 @@ namespace ModbusScan
                         }
 
                         _bacnetTimeoutMs = dialog.TimeoutMs;
+                        _bacnetLocalIp = dialog.LocalAddress.ToString();
+                        _bacnetSubnetMask = dialog.SubnetMask.ToString();
+                        _bacnetUdpPort = dialog.UdpPort;
                         _bacnet.Connect(dialog.LocalAddress.ToString(), dialog.SubnetMask.ToString(),
                             dialog.TimeoutMs, dialog.UdpPort);
                     }
@@ -1845,9 +1867,13 @@ namespace ModbusScan
                 default: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE; break;
             }
 
-            // Cihaz ID'si: unit id alanından al (varsayılan 1)
-            byte deviceId;
-            if (!byte.TryParse(txtUnit.Text.Trim(), out deviceId)) deviceId = 1;
+            // Legacy single-read route also uses the BACnet 22-bit Device ID range.
+            uint deviceId;
+            if (!uint.TryParse(txtUnit.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out deviceId) || deviceId > 4194303)
+            {
+                lblSummary.Text = "Device ID 0..4.194.303 aralığında olmalı.";
+                return;
+            }
 
             DateTime start = DateTime.Now;
             try
@@ -1867,7 +1893,7 @@ namespace ModbusScan
             }
         }
 
-        private void ShowBacnetRead(byte deviceId, string objectId, string propertyName, string value, int ms)
+        private void ShowBacnetRead(uint deviceId, string objectId, string propertyName, string value, int ms)
         {
             ShowScanResults(false);
             grid.SuspendLayout();

@@ -145,6 +145,18 @@ namespace ModbusScan
             Assert(rejected, "Who-Is aralığında başlangıç bitişi aşamıyor");
         }
 
+        private static void TestVendorCatalog()
+        {
+            Assert(BacNetIpClient.GetVendorName(7) == "Siemens Schweiz AG",
+                "Vendor ID 7 Siemens olarak çözülüyor");
+            Assert(BacNetIpClient.GetVendorName(10) == "Schneider Electric",
+                "Vendor ID 10 Schneider Electric olarak çözülüyor");
+            Assert(BacNetIpClient.GetVendorName(335) == "Schneider Electric",
+                "Vendor ID 335 Schneider Electric olarak çözülüyor");
+            Assert(BacNetIpClient.GetVendorName(65000) == "Bilinmeyen üretici",
+                "Bilinmeyen Vendor ID güvenli varsayılanla gösteriliyor");
+        }
+
         private static void TestReadTimeout()
         {
             BacNetDevice.Instance.Waiter = 123;
@@ -175,6 +187,7 @@ namespace ModbusScan
                 TestSignedIntegerLength();
                 TestWhoIsRange();
                 TestWhoIsEncoding();
+                TestVendorCatalog();
                 TestReadTimeout();
                 Console.WriteLine();
                 Console.WriteLine("BACnet SelfTest: " + _count + " kontrol başarılı.");

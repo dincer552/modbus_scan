@@ -18,6 +18,8 @@ namespace ModbusScan
         public IPEndPoint EndPoint;
         public uint VendorId;
         public string ObjectName;
+        public string ModelName;
+        public string VendorName;
         public uint MaxApduLength;
         public BacNetEnums.BACNET_SEGMENTATION Segmentation;
     }
@@ -122,44 +124,7 @@ namespace ModbusScan
         public List<BacNetRemoteDeviceInfo> WhoIs(int timeoutMs, uint lowLimit, uint highLimit,
             Func<bool> cancellationRequested)
         {
-            if (!IsConnected) throw new InvalidOperationException("Önce BACnet/IP bağlantısı kurun.");
-            if (timeoutMs < 100) timeoutMs = 3000;
-            ValidateWhoIsRange(lowLimit, highLimit);
-
-            DiscoveredDevices.Clear();
-            lock (BacNetDevice.Instance.Remote)
-                BacNetDevice.Instance.Remote.Clear();
-
-            BacNetDevice.Instance.Services.Unconfirmed.WhoIs(lowLimit, highLimit, timeoutMs);
-
-            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-            while (true)
-            {
-                lock (BacNetDevice.Instance.Remote)
-                {
-                    foreach (BacNetRemoteDevice dev in BacNetDevice.Instance.Remote)
-                    {
-                        if (dev.InstanceNumber < lowLimit || dev.InstanceNumber > highLimit ||
-                            DiscoveredDevices.Exists(d => d.InstanceNumber == dev.InstanceNumber))
-                            continue;
-
-                        DiscoveredDevices.Add(new BacNetRemoteDeviceInfo
-                        {
-                            InstanceNumber = dev.InstanceNumber,
-                            EndPoint = dev.EndPoint,
-                            VendorId = dev.VendorId != null ? dev.VendorId.Value : 0,
-                            MaxApduLength = dev.MaxApduLength != null ? dev.MaxApduLength.Value : 0,
-                            Segmentation = dev.Segmentation
-                        });
-                    }
-                }
-
-                if (cancellationRequested != null && cancellationRequested()) break;
-                if (DateTime.UtcNow >= deadline) break;
-                Thread.Sleep(20);
-            }
-
-            return new List<BacNetRemoteDeviceInfo>(DiscoveredDevices);
+            return WhoIs(timeoutMs, lowLimit, highLimit, cancellationRequested, null);
         }
 
         public List<BacNetObject> ReadObjectList(uint deviceId, int timeoutMs)
@@ -182,6 +147,100 @@ namespace ModbusScan
                 throw new InvalidOperationException("Cihaz Object_List döndürdü ancak nesne kimlikleri çözümlenemedi. Cihazın BACnet yanıtını ve Object_List desteğini kontrol edin.");
 
             return objects;
+        }
+
+        public List<BacNetRemoteDeviceInfo> WhoIs(int timeoutMs, uint lowLimit, uint highLimit,
+            Func<bool> cancellationRequested, Action<BacNetRemoteDeviceInfo> deviceFound)
+        {
+            if (!IsConnected) throw new InvalidOperationException("Önce BACnet/IP bağlantısı kurun.");
+            if (timeoutMs < 100) timeoutMs = 3000;
+            ValidateWhoIsRange(lowLimit, highLimit);
+
+            DiscoveredDevices.Clear();
+            lock (BacNetDevice.Instance.Remote)
+                BacNetDevice.Instance.Remote.Clear();
+
+            BacNetDevice.Instance.Services.Unconfirmed.WhoIs(lowLimit, highLimit, timeoutMs);
+
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (true)
+            {
+                List<BacNetRemoteDeviceInfo> newlyFound = new List<BacNetRemoteDeviceInfo>();
+                lock (BacNetDevice.Instance.Remote)
+                {
+                    foreach (BacNetRemoteDevice dev in BacNetDevice.Instance.Remote)
+                    {
+                        if (dev.InstanceNumber < lowLimit || dev.InstanceNumber > highLimit ||
+                            DiscoveredDevices.Exists(d => d.InstanceNumber == dev.InstanceNumber))
+                            continue;
+
+                        BacNetRemoteDeviceInfo info = new BacNetRemoteDeviceInfo
+                        {
+                            InstanceNumber = dev.InstanceNumber,
+                            EndPoint = dev.EndPoint,
+                            VendorId = dev.VendorId != null ? dev.VendorId.Value : 0,
+                            VendorName = GetVendorName(dev.VendorId != null ? dev.VendorId.Value : 0),
+                            ObjectName = "",
+                            ModelName = "",
+                            MaxApduLength = dev.MaxApduLength != null ? dev.MaxApduLength.Value : 0,
+                            Segmentation = dev.Segmentation
+                        };
+                        DiscoveredDevices.Add(info);
+                        newlyFound.Add(info);
+                    }
+                }
+
+                if (deviceFound != null)
+                    foreach (BacNetRemoteDeviceInfo device in newlyFound)
+                        deviceFound(device);
+
+                if (cancellationRequested != null && cancellationRequested()) break;
+                if (DateTime.UtcNow >= deadline) break;
+                Thread.Sleep(20);
+            }
+
+            return new List<BacNetRemoteDeviceInfo>(DiscoveredDevices);
+        }
+
+        public void ReadDeviceMetadata(BacNetRemoteDeviceInfo device, int timeoutMs)
+        {
+            if (device == null) throw new ArgumentNullException("device");
+            string objectId = "DEV:" + device.InstanceNumber.ToString(CultureInfo.InvariantCulture);
+            int effectiveTimeout = timeoutMs < 100 ? 1000 : timeoutMs;
+            try
+            {
+                device.ObjectName = ReadProperty(device.InstanceNumber, objectId,
+                    BacNetEnums.BACNET_PROPERTY_ID.PROP_OBJECT_NAME, effectiveTimeout);
+            }
+            catch { device.ObjectName = "(okunamadı)"; }
+            try
+            {
+                device.ModelName = ReadProperty(device.InstanceNumber, objectId,
+                    BacNetEnums.BACNET_PROPERTY_ID.PROP_MODEL_NAME, effectiveTimeout);
+            }
+            catch { device.ModelName = "(okunamadı)"; }
+        }
+
+        public static string GetVendorName(uint vendorId)
+        {
+            switch (vendorId)
+            {
+                case 0: return "ASHRAE";
+                case 1: return "NIST";
+                case 2: return "The Trane Company";
+                case 3: return "Daikin Applied Americas";
+                case 4: return "PolarSoft";
+                case 5: return "Johnson Controls, Inc.";
+                case 6: return "ABB";
+                case 7:
+                case 9: return "Siemens Schweiz AG";
+                case 8: return "Delta Controls";
+                case 10: return "Schneider Electric";
+                case 11: return "TAC";
+                case 12: return "Orion Analysis Corporation";
+                case 335: return "Schneider Electric";
+                default: return "Bilinmeyen üretici";
+            }
         }
 
         public BacNetProperty ReadPropertyRaw(uint deviceId, string objectTypeAndInstance,

@@ -137,15 +137,21 @@ namespace ModbusScan
             _deviceGrid = CreateGrid();
             _deviceGrid.Dock = DockStyle.Fill;
             _deviceGrid.Columns.Add("DeviceId", "Device ID");
+            _deviceGrid.Columns.Add("ObjectName", "Object Name");
+            _deviceGrid.Columns.Add("ModelName", "Model");
             _deviceGrid.Columns.Add("Address", "IP / UDP");
-            _deviceGrid.Columns.Add("Vendor", "Vendor ID");
+            _deviceGrid.Columns.Add("VendorId", "Vendor ID");
+            _deviceGrid.Columns.Add("VendorName", "Üretici");
             _deviceGrid.Columns.Add("Apdu", "Max APDU");
             _deviceGrid.Columns.Add("Segmentation", "Segmentation");
-            _deviceGrid.Columns[0].Width = 120;
-            _deviceGrid.Columns[1].Width = 190;
-            _deviceGrid.Columns[2].Width = 100;
-            _deviceGrid.Columns[3].Width = 100;
-            _deviceGrid.Columns[4].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            _deviceGrid.Columns[0].Width = 90;
+            _deviceGrid.Columns[1].Width = 150;
+            _deviceGrid.Columns[2].Width = 130;
+            _deviceGrid.Columns[3].Width = 145;
+            _deviceGrid.Columns[4].Width = 70;
+            _deviceGrid.Columns[5].Width = 145;
+            _deviceGrid.Columns[6].Width = 85;
+            _deviceGrid.Columns[7].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             _deviceGrid.SelectionChanged += OnDeviceSelectionChanged;
             split.Panel1.Controls.Add(_deviceGrid);
 
@@ -242,6 +248,7 @@ namespace ModbusScan
             uint low = (uint)_deviceIdLow.Value;
             uint high = (uint)_deviceIdHigh.Value;
             int duration = (int)_scanDuration.Value;
+            if (_busy) return;
             try { BacNetIpClient.ValidateWhoIsRange(low, high); }
             catch (Exception ex)
             {
@@ -251,26 +258,26 @@ namespace ModbusScan
             }
 
             _cancelRequested = false;
+            _bindingDevices = true;
+            _deviceGrid.Rows.Clear();
+            _objectGrid.Rows.Clear();
+            _allObjects.Clear();
+            _selectedDeviceId = 0;
+            _bindingDevices = false;
             RunWork("Who-Is gönderiliyor · Device ID " + low + "–" + high + "…", delegate
             {
-                return _client.WhoIs(duration, low, high, delegate { return _cancelRequested; });
+                return _client.WhoIs(duration, low, high, delegate { return _cancelRequested; },
+                    delegate(BacNetRemoteDeviceInfo device)
+                    {
+                        Ui(delegate
+                        {
+                            AddDiscoveredDevice(device);
+                            _status.Text = "Who-Is taranıyor · " + _deviceGrid.Rows.Count + " cihaz bulundu…";
+                        });
+                    });
             }, delegate(List<BacNetRemoteDeviceInfo> devices)
             {
                 _bindingDevices = true;
-                _deviceGrid.Rows.Clear();
-                _objectGrid.Rows.Clear();
-                _allObjects.Clear();
-                _selectedDeviceId = 0;
-                foreach (BacNetRemoteDeviceInfo device in devices)
-                {
-                    int rowIndex = _deviceGrid.Rows.Add(
-                        device.InstanceNumber.ToString(),
-                        device.EndPoint == null ? "" : device.EndPoint.Address + ":" + device.EndPoint.Port,
-                        device.VendorId.ToString(),
-                        device.MaxApduLength.ToString(),
-                        device.Segmentation.ToString());
-                    _deviceGrid.Rows[rowIndex].Tag = device;
-                }
                 _bindingDevices = false;
                 _status.Text = (_cancelRequested ? "Tarama durduruldu · " : "Tarama tamamlandı · ") +
                     devices.Count + " BACnet cihazı bulundu.";
@@ -278,13 +285,49 @@ namespace ModbusScan
                 _readObjectsButton.Enabled = devices.Count > 0;
                 _readValuesButton.Enabled = false;
                 _openButton.Enabled = false;
-                if (devices.Count > 0)
+                if (devices.Count > 0 && _deviceGrid.Rows.Count > 0)
                 {
-                    _selectedDeviceId = devices[0].InstanceNumber;
+                    _deviceGrid.CurrentCell = _deviceGrid.Rows[0].Cells[0];
                     _deviceGrid.Rows[0].Selected = true;
                     LoadSelectedObjects();
                 }
             });
+        }
+
+        private void AddDiscoveredDevice(BacNetRemoteDeviceInfo device)
+        {
+            if (device == null) return;
+            foreach (DataGridViewRow existing in _deviceGrid.Rows)
+                if (existing.Tag is BacNetRemoteDeviceInfo &&
+                    ((BacNetRemoteDeviceInfo)existing.Tag).InstanceNumber == device.InstanceNumber)
+                    return;
+
+            bool previousBinding = _bindingDevices;
+            _bindingDevices = true;
+            int rowIndex = _deviceGrid.Rows.Add(
+                device.InstanceNumber.ToString(),
+                String.IsNullOrEmpty(device.ObjectName) ? "Okunmadı" : device.ObjectName,
+                String.IsNullOrEmpty(device.ModelName) ? "—" : device.ModelName,
+                device.EndPoint == null ? "" : device.EndPoint.Address + ":" + device.EndPoint.Port,
+                device.VendorId.ToString(),
+                String.IsNullOrEmpty(device.VendorName) ? BacNetIpClient.GetVendorName(device.VendorId) : device.VendorName,
+                device.MaxApduLength.ToString(),
+                device.Segmentation.ToString());
+            _deviceGrid.Rows[rowIndex].Tag = device;
+            _bindingDevices = previousBinding;
+        }
+
+        private void UpdateDeviceMetadataRow(BacNetRemoteDeviceInfo device)
+        {
+            foreach (DataGridViewRow row in _deviceGrid.Rows)
+            {
+                if (Object.ReferenceEquals(row.Tag, device))
+                {
+                    row.Cells["ObjectName"].Value = String.IsNullOrEmpty(device.ObjectName) ? "Okunamadı" : device.ObjectName;
+                    row.Cells["ModelName"].Value = String.IsNullOrEmpty(device.ModelName) ? "—" : device.ModelName;
+                    break;
+                }
+            }
         }
 
         private void OnDeviceSelectionChanged(object sender, EventArgs e)
@@ -314,11 +357,13 @@ namespace ModbusScan
             if (device == null) return;
             _selectedDeviceId = device.InstanceNumber;
 
-            RunWork("Device " + device.InstanceNumber + " · Object_List okunuyor…", delegate
+            RunWork("Device " + device.InstanceNumber + " · kimlik ve Object_List okunuyor…", delegate
             {
+                _client.ReadDeviceMetadata(device, Math.Min(_timeoutMs, 1000));
                 return _client.ReadObjectList(device.InstanceNumber, _timeoutMs);
             }, delegate(List<BacNetObject> objects)
             {
+                UpdateDeviceMetadataRow(device);
                 _allObjects.Clear();
                 _allObjects.AddRange(objects);
                 RebuildObjectTypeFilter();

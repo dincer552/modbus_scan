@@ -174,8 +174,8 @@ Denetim `api.github.com` yerine `https://github.com/dincer552/modbus_scan/releas
 
 BACnet/IP akışı Modbus TCP/RS485 kontrollerinden ayrı pencerelerde yürür. Bağlantı, cihaz keşfi, nesne özellikleri ve tekil değer düzenleme ekranları ortak koyu temayı ve aşama göstergesini kullanır.
 
-1. **Bağlantı ayarları:** Yerel IPv4 ağ kartı, alt ağ maskesi, UDP portu (varsayılan 47808) ve yanıt zaman aşımı seçilir.
-2. **Cihaz tarama:** Who-Is / I-Am ile cihazlar bulunur. Tarama başlangıç/bitiş Device ID ve süre ayarları alır; tarama durdurulabilir. Device ID alanı BACnet'in 22-bit 0..4.194.303 aralığını destekler.
+1. **Bağlantı ayarları:** Yerel IPv4 ağ kartı, alt ağ maskesi, UDP portu (varsayılan 47808) ve yanıt zaman aşımı seçilir. BACnet modu ve son seçilen arayüz/port/zaman aşımı ayarlara kaydedilir.
+2. **Cihaz tarama:** Who-Is / I-Am ile cihazlar anlık olarak listeye eklenir. Tarama başlangıç/bitiş Device ID ve süre ayarları alır; tarama durdurulabilir. Device ID alanı BACnet'in 22-bit 0..4.194.303 aralığını destekler. Vendor ID bilinen üreticiler için adlandırılır; seçilen cihaz için Object Name ve Model Name otomatik okunur.
 3. **Nesne listesi:** Seçilen cihazın Object_List özelliği okunur. Nesneler kimlik veya tür ile aranabilir/filtrelenebilir. "Görünen değerleri oku" seçeneği filtrelenmiş noktaların Present Value değerlerini sırayla okur; işlem durdurulabilir.
 4. **Özellik ve değer:** Object Name, Description, Present Value, Out Of Service, Status Flags, Event State, Reliability, Units ve desteklenen diğer yaygın özellikler listelenir. Bir özellik açılarak ayrı pencerede okunabilir veya izin varsa düzenlenebilir.
 
