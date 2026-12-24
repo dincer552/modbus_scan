@@ -52,8 +52,8 @@ namespace ModbusScan
         {
             string code = GetObjectTypeCode(_object.ObjectType) + ":" + _object.ObjectId;
             Text = "BACnet özellikleri · " + code + " · Device " + _deviceId;
-            ClientSize = new Size(780, 560);
-            MinimumSize = new Size(680, 430);
+            ClientSize = new Size(920, 620);
+            MinimumSize = new Size(820, 520);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Segoe UI", 9f);
 
@@ -105,6 +105,8 @@ namespace ModbusScan
 
             Controls.Add(_grid);
             Controls.Add(toolbar);
+            BacNetUiTheme.ApplyStage(this, 3, "Nesne özellikleri",
+                "Seçilen BACnet nesnesinin özelliklerini okuyun; izin verilen değerleri açıp düzenleyin.");
         }
 
         private static PropertySpec[] GetPropertySpecs()
@@ -272,7 +274,7 @@ namespace ModbusScan
         private readonly string _objectId;
         private readonly string _propertyName;
         private readonly BacNetEnums.BACNET_PROPERTY_ID _propertyId;
-        private readonly object _currentValue;
+        private object _currentValue;
         private readonly bool _writable;
         private readonly int _timeoutMs;
         private TextBox _txtValue;
@@ -361,6 +363,7 @@ namespace ModbusScan
             close.DialogResult = DialogResult.Cancel;
             Controls.Add(close);
             CancelButton = close;
+            BacNetUiTheme.ApplyCompact(this);
         }
 
         private void OnRefresh(object sender, EventArgs e)
@@ -391,7 +394,9 @@ namespace ModbusScan
                     }
                     else
                     {
+                        _currentValue = value;
                         _txtValue.Text = BacNetIpClient.FormatValue(value);
+                        _write.Enabled = _writable && value != null;
                         _status.Text = "Değer güncellendi.";
                         _status.ForeColor = Color.DarkGreen;
                     }
@@ -446,7 +451,9 @@ namespace ModbusScan
                     }
                     else
                     {
+                        _currentValue = readBack;
                         _txtValue.Text = BacNetIpClient.FormatValue(readBack);
+                        _write.Enabled = _writable && readBack != null;
                         _status.Text = "Yazma onaylandı (" + status + "), geri okuma yapıldı.";
                         _status.ForeColor = Color.DarkGreen;
                         DialogResult = DialogResult.OK;
