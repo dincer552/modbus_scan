@@ -24,10 +24,10 @@ if exist "%ICON%" (set ICONFLAG=/win32icon:%ICON%) else (echo UYARI: simge ureti
 echo [1/4] ModbusScan.exe derleniyor...
 "%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu %ICONFLAG% ^
   /reference:System.dll /reference:System.Management.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll ^
-  /reference:ExternalLibs\NLog.dll ^
+  /reference:ExternalLibs\NLog.dll /resource:ExternalLibs\NLog.dll,NLog.dll ^
   /out:dist\ModbusScan.exe ^
   src\ModbusTcp.cs src\ModbusRtu.cs src\Updater.cs src\WriteDialog.cs src\MainForm.cs src\Program.cs ^
-  src\BacNetIpClient.cs src\BacNetNodeDialog.cs src\BacNetConnectionDialog.cs src\BacNetDeviceBrowserForm.cs src\BacNetObjectPropertiesForm.cs src\CommissioningRecord.cs ^
+  src\BacNetIpClient.cs src\BacNetNodeDialog.cs src\NLogBootstrap.cs src\BacNetConnectionDialog.cs src\BacNetDeviceBrowserForm.cs src\BacNetObjectPropertiesForm.cs src\CommissioningRecord.cs ^
   src\BACnet\BacNetDevice.cs src\BACnet\BacNetEnums.cs src\BACnet\BacNetListener.cs src\BACnet\BacNetResponse.cs src\BACnet\BacNetServices.cs src\BACnet\ByteConverter.cs ^
   src\BACnet\Network\BacNetIpNetwork.cs src\BACnet\Network\IBacNetNetwork.cs ^
   src\BACnet\NPDU\BacNetIpNpdu.cs src\BACnet\NPDU\IBacNetNpdu.cs ^
@@ -49,9 +49,9 @@ if errorlevel 1 exit /b 1
 
 echo [3/4] BacNetSelfTest.exe (BACnet/IP protokol testleri) derleniyor...
 "%CSC%" /nologo /target:exe /optimize+ ^
-  /reference:System.dll /reference:ExternalLibs\NLog.dll ^
+  /reference:System.dll /reference:ExternalLibs\NLog.dll /resource:ExternalLibs\NLog.dll,NLog.dll ^
   /out:dist\BacNetSelfTest.exe ^
-  src\BacNetIpClient.cs ^
+  src\BacNetIpClient.cs src\NLogBootstrap.cs ^
   src\BACnet\BacNetDevice.cs src\BACnet\BacNetEnums.cs src\BACnet\BacNetListener.cs src\BACnet\BacNetResponse.cs src\BACnet\BacNetServices.cs src\BACnet\ByteConverter.cs ^
   src\BACnet\Network\BacNetIpNetwork.cs src\BACnet\Network\IBacNetNetwork.cs ^
   src\BACnet\NPDU\BacNetIpNpdu.cs src\BACnet\NPDU\IBacNetNpdu.cs ^

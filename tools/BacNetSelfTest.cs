@@ -137,6 +137,7 @@ namespace ModbusScan
 
         private static int Main()
         {
+            NLogBootstrap.Initialize();
             try
             {
                 TestBvlcLength();

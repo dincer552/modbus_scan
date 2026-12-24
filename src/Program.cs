@@ -14,6 +14,7 @@ namespace ModbusScan
         [STAThread]
         private static void Main()
         {
+            NLogBootstrap.Initialize();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
