@@ -53,6 +53,15 @@ namespace ModbusScan
         private Label lblBacnetDeviceName, lblBacnetDeviceIp, lblBacnetDeviceId, lblBacnetDeviceObjType, lblBacnetDeviceObjInst, lblBacnetDeviceProp;
         private Button btnBacnetDeviceAdd, btnBacnetDeviceEdit, btnBacnetDeviceDelete, btnBacnetDeviceRead;
         private TextBox txtBacnetDeviceName, txtBacnetDeviceIp, txtBacnetDeviceId, txtBacnetDeviceObjType, txtBacnetDeviceObjInst, txtBacnetDeviceProp;
+
+        // Commissioning / test kaydı
+        private DataGridView commissioningGrid;
+        private GroupBox gbCommissioning;
+        private Button btnCommissioningAdd, btnCommissioningSave, btnCommissioningClear;
+        private TextBox txtCommissioningTest, txtCommissioningMethod, txtCommissioningExpected, txtCommissioningResult;
+        private CheckBox chkCommissioningPass;
+        private Label lblCommissioningTest, lblCommissioningMethod, lblCommissioningExpected, lblCommissioningResult;
+        private int _commissioningCounter = 0;
         private Label lblStatus, lblSummary;
         private Label lblScanLive;
         private Label lblUpdate;
@@ -573,6 +582,79 @@ namespace ModbusScan
             gbBacnetDevices.Controls.Add(btnBacnetDeviceRead);
 
             gbRead.Controls.Add(gbBacnetDevices);
+
+            // Commissioning / test kaydı paneli
+            gbCommissioning = new GroupBox();
+            gbCommissioning.Text = "Commissioning / Test Kaydı";
+            gbCommissioning.SetBounds(8, 216, 484, 100);
+            gbCommissioning.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            gbCommissioning.Visible = false;
+
+            commissioningGrid = new DataGridView();
+            commissioningGrid.SetBounds(10, 20, 300, 50);
+            commissioningGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            commissioningGrid.AllowUserToAddRows = false;
+            commissioningGrid.AllowUserToDeleteRows = false;
+            commissioningGrid.RowHeadersVisible = false;
+            commissioningGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            commissioningGrid.MultiSelect = false;
+            commissioningGrid.ReadOnly = true;
+            commissioningGrid.BackgroundColor = Color.White;
+            commissioningGrid.BorderStyle = BorderStyle.Fixed3D;
+            commissioningGrid.Font = new Font("Consolas", 8.5f);
+            commissioningGrid.Columns.Add(NewColumn("cTest", "Test", 80, DataGridViewAutoSizeColumnMode.None, true));
+            commissioningGrid.Columns.Add(NewColumn("cMethod", "Yöntem", 80, DataGridViewAutoSizeColumnMode.None, true));
+            commissioningGrid.Columns.Add(NewColumn("cExpected", "Beklenen", 70, DataGridViewAutoSizeColumnMode.None, true));
+            commissioningGrid.Columns.Add(NewColumn("cResult", "Sonuç", 70, DataGridViewAutoSizeColumnMode.None, true));
+            commissioningGrid.Columns.Add(NewColumn("cPass", "Geçti", 30, DataGridViewAutoSizeColumnMode.None, true));
+            gbCommissioning.Controls.Add(commissioningGrid);
+
+            int cy = 75;
+            lblCommissioningTest = MakeLabel("Test", 10, cy + 2);
+            txtCommissioningTest = MakeTextBox("", 35, cy, 70);
+            gbCommissioning.Controls.Add(lblCommissioningTest);
+            gbCommissioning.Controls.Add(txtCommissioningTest);
+
+            lblCommissioningMethod = MakeLabel("Yöntem", 110, cy + 2);
+            txtCommissioningMethod = MakeTextBox("", 145, cy, 70);
+            gbCommissioning.Controls.Add(lblCommissioningMethod);
+            gbCommissioning.Controls.Add(txtCommissioningMethod);
+
+            lblCommissioningExpected = MakeLabel("Beklenen", 220, cy + 2);
+            txtCommissioningExpected = MakeTextBox("", 255, cy, 60);
+            gbCommissioning.Controls.Add(lblCommissioningExpected);
+            gbCommissioning.Controls.Add(txtCommissioningExpected);
+
+            lblCommissioningResult = MakeLabel("Sonuç", 320, cy + 2);
+            txtCommissioningResult = MakeTextBox("", 355, cy, 60);
+            gbCommissioning.Controls.Add(lblCommissioningResult);
+            gbCommissioning.Controls.Add(txtCommissioningResult);
+
+            chkCommissioningPass = new CheckBox();
+            chkCommissioningPass.Text = "Geçti";
+            chkCommissioningPass.SetBounds(420, cy + 2, 50, 18);
+            chkCommissioningPass.Checked = true;
+            gbCommissioning.Controls.Add(chkCommissioningPass);
+
+            btnCommissioningAdd = new Button();
+            btnCommissioningAdd.Text = "Ekle";
+            btnCommissioningAdd.SetBounds(10, cy + 30, 55, 25);
+            btnCommissioningAdd.Click += OnCommissioningAdd;
+            gbCommissioning.Controls.Add(btnCommissioningAdd);
+
+            btnCommissioningSave = new Button();
+            btnCommissioningSave.Text = "Kaydet";
+            btnCommissioningSave.SetBounds(70, cy + 30, 60, 25);
+            btnCommissioningSave.Click += OnCommissioningSave;
+            gbCommissioning.Controls.Add(btnCommissioningSave);
+
+            btnCommissioningClear = new Button();
+            btnCommissioningClear.Text = "Temizle";
+            btnCommissioningClear.SetBounds(135, cy + 30, 60, 25);
+            btnCommissioningClear.Click += OnCommissioningClear;
+            gbCommissioning.Controls.Add(btnCommissioningClear);
+
+            gbRead.Controls.Add(gbCommissioning);
 
             lblSummary = new Label();
             lblSummary.SetBounds(10, 80, 462, 16);
@@ -1311,6 +1393,9 @@ namespace ModbusScan
             if (gbBacnetDevices != null)
                 gbBacnetDevices.Visible = bacnet;
 
+            if (gbCommissioning != null)
+                gbCommissioning.Visible = bacnet;
+
             if (rtu)
             {
                 // Seri alanlar tek satıra sığsın diye Bağlan/Kes başlık satırına çıkar.
@@ -1968,6 +2053,64 @@ namespace ModbusScan
                 lblSummary.ForeColor = Color.Firebrick;
                 Log("BACNET OKUMA HATA (cihaz listesi): " + ex.Message);
             }
+        }
+
+        private void RefreshCommissioningGrid()
+        {
+            commissioningGrid.Rows.Clear();
+            for (int i = 0; i < CommissioningRecorder.Tests.Count; i++)
+            {
+                var t = CommissioningRecorder.Tests[i];
+                commissioningGrid.Rows.Add(new object[] {
+                    t.TestName,
+                    t.Method,
+                    t.Expected,
+                    t.Result,
+                    t.Passed ? "✓" : "✗"
+                });
+            }
+        }
+
+        private void OnCommissioningAdd(object sender, EventArgs e)
+        {
+            string testName = txtCommissioningTest.Text.Trim();
+            string method = txtCommissioningMethod.Text.Trim();
+            string expected = txtCommissioningExpected.Text.Trim();
+            string result = txtCommissioningResult.Text.Trim();
+            bool passed = chkCommissioningPass.Checked;
+
+            if (testName.Length == 0) { lblSummary.Text = "Test adı girin."; return; }
+
+            _commissioningCounter++;
+            CommissioningRecorder.AddTest(_commissioningCounter, testName, method, expected, result, passed);
+            RefreshCommissioningGrid();
+            Log("Commissioning test eklendi: " + testName);
+        }
+
+        private void OnCommissioningSave(object sender, EventArgs e)
+        {
+            string path = CommissioningPath();
+            CommissioningRecorder.Initialize(path);
+            CommissioningRecorder.Save();
+            lblSummary.Text = "Commissioning kaydı kaydedildi: " + path;
+            Log("Commissioning kaydı kaydedildi: " + path);
+        }
+
+        private void OnCommissioningClear(object sender, EventArgs e)
+        {
+            CommissioningRecorder.Clear();
+            _commissioningCounter = 0;
+            RefreshCommissioningGrid();
+            lblSummary.Text = "Commissioning kayıtları temizlendi.";
+            Log("Commissioning kayıtları temizlendi.");
+        }
+
+        private static string CommissioningPath()
+        {
+            string over = Environment.GetEnvironmentVariable("MODBUSSCAN_COMMISSIONING");
+            if (over != null && over.Trim().Length > 0) return over;
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ModbusScan");
+            return Path.Combine(dir, "commissioning.md");
         }
 
         /// <summary>Parçalı okuma ilerlemesini durum satırında gösterir; büyük okumalarda pencere donmuş görünmesin.</summary>
