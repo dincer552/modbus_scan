@@ -1,0 +1,158 @@
+using System;
+using System.Collections;
+using System.Net;
+using ModbusScan.BACnet;
+using ModbusScan.BACnet.Network;
+using ModbusScan.BACnet.NPDU;
+using ModbusScan.BACnet.Services.Confirmed;
+using ModbusScan.BACnet.Services.Unconfirmed;
+using ModbusScan.BACnet.Types;
+
+namespace ModbusScan
+{
+    internal static class BacNetSelfTest
+    {
+        private sealed class CaptureNetwork : IBacNetNetwork
+        {
+            public byte[] LastMessage;
+            public IPEndPoint LastEndpoint;
+
+            public void Send(byte[] message, IPEndPoint endPoint)
+            {
+                LastMessage = message;
+                LastEndpoint = endPoint;
+            }
+        }
+
+        private static int _count;
+
+        private static void Assert(bool condition, string name)
+        {
+            if (!condition)
+                throw new Exception("FAIL: " + name);
+            _count++;
+            Console.WriteLine("OK: " + name);
+        }
+
+        private static void TestBvlcLength()
+        {
+            CaptureNetwork capture = new CaptureNetwork();
+            BacNetDevice.Instance.Network = capture;
+
+            BacNetIpNpdu npdu = new BacNetIpNpdu();
+            npdu.Destination = new BacNetAddress
+            {
+                Network = ByteConverter.GetBytes((ushort)65535)
+            };
+            BacNetDevice.Instance.Services.Execute(npdu, new WhoIs());
+
+            Assert(capture.LastMessage != null && capture.LastMessage.Length > 6,
+                "BACnet/IP paket üretildi");
+            int declaredLength = (capture.LastMessage[2] << 8) | capture.LastMessage[3];
+            Assert(declaredLength == capture.LastMessage.Length,
+                "BVLC 16-bit uzunluk alanı paket uzunluğuyla aynı");
+            Assert(capture.LastMessage[0] == BacNetEnums.BACNET_BVLC_TYPE_BIP,
+                "BVLC type alanı 0x81");
+
+            BacNetDevice.Instance.Network = null;
+        }
+
+        private static void TestBooleanWriteEncoding()
+        {
+            WriteProperty writeTrue = new WriteProperty(
+                new BacNetObject("BO:1"),
+                BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE,
+                new ArrayList { new BacNetBool { Value = true } });
+
+            WriteProperty writeFalse = new WriteProperty(
+                new BacNetObject("BO:1"),
+                BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE,
+                new ArrayList { new BacNetBool { Value = false } });
+
+            byte[] trueBytes = writeTrue.GetBytes();
+            byte[] falseBytes = writeFalse.GetBytes();
+
+            Assert(trueBytes.Length >= 4 && falseBytes.Length >= 4,
+                "Boolean WriteProperty paketleri oluşturuldu");
+            Assert(trueBytes[trueBytes.Length - 4] == 0x11,
+                "TRUE application BOOLEAN tag LVT=1");
+            Assert(falseBytes[falseBytes.Length - 4] == 0x10,
+                "FALSE application BOOLEAN tag LVT=0");
+            Assert(trueBytes[trueBytes.Length - 3] == 0x3F &&
+                   falseBytes[falseBytes.Length - 3] == 0x3F,
+                "Boolean WriteProperty closing tag doğru");
+        }
+
+        private static void TestWriteSafetyAndTypes()
+        {
+            Assert(BacNetIpClient.CanWriteProperty(
+                BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_BINARY_OUTPUT,
+                BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE),
+                "Binary Output Present Value yazılabilir");
+
+            Assert(!BacNetIpClient.CanWriteProperty(
+                BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_BINARY_INPUT,
+                BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE),
+                "Binary Input Present Value salt okunur");
+
+            BacNetReal real = BacNetIpClient.CreateWritableValue(
+                new BacNetReal(0), "-12.5") as BacNetReal;
+            Assert(real != null && Math.Abs(real.Value + 12.5f) < 0.001f,
+                "Float Present Value girişi ayrıştırıldı");
+
+            BacNetBool boolean = BacNetIpClient.CreateWritableValue(
+                new BacNetBool { Value = false }, "ON") as BacNetBool;
+            Assert(boolean != null && boolean.Value,
+                "Boolean Out Of Service girişi ayrıştırıldı");
+        }
+
+        private static void TestSignedIntegerLength()
+        {
+            Assert(new BacNetInt(-1).GetLength() == 1,
+                "Signed integer -1 için 1 bayt");
+            Assert(new BacNetInt(-30000).GetLength() == 2,
+                "Signed integer -30000 için 2 bayt");
+            Assert(new BacNetInt(-900000).GetLength() == 3,
+                "Signed integer -900000 için 3 bayt");
+        }
+
+        private static void TestReadTimeout()
+        {
+            BacNetDevice.Instance.Waiter = 123;
+            bool timedOut = false;
+            try
+            {
+                BacNetDevice.Instance.Services.Confirmed.WaitForResponce(123, 20);
+            }
+            catch (TimeoutException)
+            {
+                timedOut = true;
+            }
+            finally
+            {
+                BacNetDevice.Instance.Waiter = null;
+            }
+            Assert(timedOut, "ReadProperty cevapsız kaldığında timeout oluşuyor");
+        }
+
+        private static int Main()
+        {
+            try
+            {
+                TestBvlcLength();
+                TestBooleanWriteEncoding();
+                TestWriteSafetyAndTypes();
+                TestSignedIntegerLength();
+                TestReadTimeout();
+                Console.WriteLine();
+                Console.WriteLine("BACnet SelfTest: " + _count + " kontrol başarılı.");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.ToString());
+                return 1;
+            }
+        }
+    }
+}

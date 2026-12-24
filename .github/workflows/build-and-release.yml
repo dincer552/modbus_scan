@@ -107,9 +107,13 @@ jobs:
         shell: cmd
         run: build.bat
 
-      - name: Kendi kendine test (MBAP + RTU cerceveleme, cozumleme, hata yollari)
+      - name: Kendi kendine test (Modbus TCP + RS485 RTU)
         shell: cmd
         run: dist\SelfTest.exe
+
+      - name: BACnet/IP protokol testleri
+        shell: cmd
+        run: dist\BacNetSelfTest.exe
 
       - name: Release asset hazirla
         shell: pwsh
@@ -128,4 +132,5 @@ jobs:
             **Indir:** `ModbusScan-${{ env.RELEASE_TAG }}.exe`
 
             Modbus TCP ve RS485/RTU baglantisi, FC01/02/03/04 okuma ve FC05/06/16 yazma desteklenir.
-            Ayrintilar icin README.md.
+            BACnet/IP yerel alt agda Who-Is/I-Am kesfi, Object_List ve desteklenen property okuma/yazma akisini da icerir.
+            Ayrintilar ve BACnet/IP sinirlari icin README.md.

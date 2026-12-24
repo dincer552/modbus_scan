@@ -26,3 +26,7 @@ jobs:
       - name: Run Modbus protocol self-tests
         shell: cmd
         run: dist\SelfTest.exe
+
+      - name: Run BACnet/IP protocol self-tests
+        shell: cmd
+        run: dist\BacNetSelfTest.exe

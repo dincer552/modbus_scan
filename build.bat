@@ -21,7 +21,7 @@ if not exist "%ICON%" (
 )
 if exist "%ICON%" (set ICONFLAG=/win32icon:%ICON%) else (echo UYARI: simge uretilemedi, varsayilan ikonla derleniyor.)
 
-echo [1/3] ModbusScan.exe derleniyor...
+echo [1/4] ModbusScan.exe derleniyor...
 "%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu %ICONFLAG% ^
   /reference:System.dll /reference:System.Management.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll ^
   /reference:ExternalLibs\NLog.dll ^
@@ -40,14 +40,31 @@ echo [1/3] ModbusScan.exe derleniyor...
   src\BACnet\ArrayExtensions.cs
 if errorlevel 1 exit /b 1
 
-echo [2/3] SelfTest.exe (kendi kendine test) derleniyor...
+echo [2/4] SelfTest.exe (Modbus kendi kendine test) derleniyor...
 "%CSC%" /nologo /target:exe /optimize+ ^
   /reference:System.dll /reference:System.Management.dll ^
   /out:dist\SelfTest.exe ^
   src\ModbusTcp.cs src\ModbusRtu.cs src\Updater.cs tools\SelfTest.cs
 if errorlevel 1 exit /b 1
 
-echo [3/3] Probe.exe (test araci) derleniyor...
+echo [3/4] BacNetSelfTest.exe (BACnet/IP protokol testleri) derleniyor...
+"%CSC%" /nologo /target:exe /optimize+ ^
+  /reference:System.dll /reference:ExternalLibs\NLog.dll ^
+  /out:dist\BacNetSelfTest.exe ^
+  src\BacNetIpClient.cs ^
+  src\BACnet\BacNetDevice.cs src\BACnet\BacNetEnums.cs src\BACnet\BacNetListener.cs src\BACnet\BacNetResponse.cs src\BACnet\BacNetServices.cs src\BACnet\ByteConverter.cs ^
+  src\BACnet\Network\BacNetIpNetwork.cs src\BACnet\Network\IBacNetNetwork.cs ^
+  src\BACnet\NPDU\BacNetIpNpdu.cs src\BACnet\NPDU\IBacNetNpdu.cs ^
+  src\BACnet\APDU\ConfirmedRequest.cs src\BACnet\APDU\IBacNetApdu.cs src\BACnet\APDU\UnconfirmedRequest.cs ^
+  src\BACnet\Services\Acknowledgement\AckServices.cs src\BACnet\Services\Acknowledgement\ErrorAck.cs src\BACnet\Services\Acknowledgement\ReadPropertyAck.cs src\BACnet\Services\Acknowledgement\ReadPropertyMultipleAck.cs src\BACnet\Services\Acknowledgement\SegmentAck.cs src\BACnet\Services\Acknowledgement\SimpleAck.cs ^
+  src\BACnet\Services\Confirmed\ConfirmedServices.cs src\BACnet\Services\Confirmed\CreateObject.cs src\BACnet\Services\Confirmed\DeleteObject.cs src\BACnet\Services\Confirmed\ReadProperty.cs src\BACnet\Services\Confirmed\ReadPropertyMultiple.cs src\BACnet\Services\Confirmed\SubscribeCOV.cs src\BACnet\Services\Confirmed\WriteProperty.cs ^
+  src\BACnet\Services\IBacNetService.cs ^
+  src\BACnet\Services\Unconfirmed\UnconfirmedCOVnotification.cs src\BACnet\Services\Unconfirmed\UnconfirmedEventNotification.cs src\BACnet\Services\Unconfirmed\IAm.cs src\BACnet\Services\Unconfirmed\UnconfirmedServices.cs src\BACnet\Services\Unconfirmed\WhoIs.cs ^
+  src\BACnet\Types\BacNetAddress.cs src\BACnet\Types\BacNetBool.cs src\BACnet\Types\BacNetDouble.cs src\BACnet\Types\BacNetEnumeration.cs src\BACnet\Types\BacNetInt.cs src\BACnet\Types\BacNetObject.cs src\BACnet\Types\BacNetObjectPropertyRef.cs src\BACnet\Types\BacNetProperty.cs src\BACnet\Types\BacNetRawMessage.cs src\BACnet\Types\BacNetReal.cs src\BACnet\Types\BacNetRemoteDevice.cs src\BACnet\Types\BacNetString.cs src\BACnet\Types\BacNetTag.cs src\BACnet\Types\BacNetTime.cs src\BACnet\Types\BacNetTimeStamp.cs src\BACnet\Types\BacNetUInt.cs src\BACnet\Types\BacNetWeeklySchedule.cs ^
+  src\BACnet\ArrayExtensions.cs tools\BacNetSelfTest.cs
+if errorlevel 1 exit /b 1
+
+echo [4/4] Probe.exe (test araci) derleniyor...
 "%CSC%" /nologo /target:exe /optimize+ ^
   /reference:System.dll /reference:System.Management.dll ^
   /out:dist\Probe.exe ^
