@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
+using ModbusScan.BACnet;
 
 namespace ModbusScan
 {
@@ -16,14 +17,24 @@ namespace ModbusScan
     {
         private readonly ModbusTcpClient _tcp = new ModbusTcpClient();
         private readonly ModbusRtuClient _rtu = new ModbusRtuClient();
+        private readonly BacNetIpClient _bacnet = new BacNetIpClient();
 
         private GroupBox gbConnection;
         private GroupBox gbRead;
         private TextBox txtIp, txtPort, txtUnit, txtTimeout, txtAddress, txtQuantity, txtLog;
         private ComboBox cmbMode, cmbSerialPort, cmbBaud, cmbParity, cmbStop, cmbFunction, cmbDecode, cmbWordOrder;
         private Label lblIp, lblTcpPort, lblUnit, lblMs, lblCom, lblBaud, lblParity, lblStop;
+        private Label lblBacnetSubnet, lblBacnetObject;
+        private TextBox txtBacnetSubnet, txtBacnetObject;
         private CheckBox chkConvention;
         private Button btnConnect, btnDisconnect, btnRead, btnClear;
+
+        // BACnet IP okuma kontrolleri
+        private Label lblBacnetObjectType, lblBacnetObjectInstance, lblBacnetProperty;
+        private ComboBox cmbBacnetObjectType;
+        private TextBox txtBacnetObjectInstance;
+        private ComboBox cmbBacnetProperty;
+        private Button btnBacnetWhoIs;
         private Label lblStatus, lblSummary;
         private Label lblScanLive;
         private Label lblUpdate;
@@ -218,7 +229,11 @@ namespace ModbusScan
 
         private ModbusClient Client
         {
-            get { return SelectedIsRtu() ? (ModbusClient)_rtu : _tcp; }
+            get
+            {
+                if (SelectedIsBacnet()) return null;
+                return SelectedIsRtu() ? (ModbusClient)_rtu : _tcp;
+            }
         }
 
         private bool SelectedIsRtu()
@@ -249,7 +264,7 @@ namespace ModbusScan
             cmbMode = new ComboBox();
             cmbMode.DropDownStyle = ComboBoxStyle.DropDownList;
             cmbMode.SetBounds(66, 1, 64, 22);
-            cmbMode.Items.AddRange(new object[] { "TCP", "RS485" });
+            cmbMode.Items.AddRange(new object[] { "TCP", "RS485", "BACnet IP" });
             cmbMode.SelectedIndex = 0;
             cmbMode.SelectedIndexChanged += OnModeChanged;
             gbConnection.Controls.Add(cmbMode);
@@ -307,6 +322,16 @@ namespace ModbusScan
             gbConnection.Controls.Add(cmbParity);
             gbConnection.Controls.Add(lblStop);
             gbConnection.Controls.Add(cmbStop);
+
+            // BACnet IP alanları: alt ağ maskesi (port alanında gösterilir) ve nesne tanımlayıcısı.
+            lblBacnetSubnet = MakeLabel("Alt Ağ", 114, 28);
+            txtBacnetSubnet = MakeTextBox("255.255.255.0", 158, 25, 70);
+            lblBacnetObject = MakeLabel("Nesne", 234, 28);
+            txtBacnetObject = MakeTextBox("AI:1", 270, 25, 60);
+            gbConnection.Controls.Add(lblBacnetSubnet);
+            gbConnection.Controls.Add(txtBacnetSubnet);
+            gbConnection.Controls.Add(lblBacnetObject);
+            gbConnection.Controls.Add(txtBacnetObject);
 
             btnConnect = new Button();
             btnConnect.Text = "Bağlan";
@@ -400,6 +425,44 @@ namespace ModbusScan
             cmbWordOrder.SelectedIndex = 0;
             cmbWordOrder.SelectedIndexChanged += OnRedisplay;
             gbRead.Controls.Add(cmbWordOrder);
+
+            // BACnet IP okuma kontrolleri (yalnız BACnet IP modunda görünür)
+            lblBacnetObjectType = MakeLabel("Nesne Türü", 10, 80);
+            cmbBacnetObjectType = new ComboBox();
+            cmbBacnetObjectType.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbBacnetObjectType.SetBounds(70, 77, 80, 22);
+            cmbBacnetObjectType.Items.AddRange(new object[] { "AI", "AO", "AV", "BI", "BO", "BV", "DEV" });
+            cmbBacnetObjectType.SelectedIndex = 0;
+            gbRead.Controls.Add(lblBacnetObjectType);
+            gbRead.Controls.Add(cmbBacnetObjectType);
+
+            lblBacnetObjectInstance = MakeLabel("No", 156, 80);
+            txtBacnetObjectInstance = MakeTextBox("1", 176, 77, 40);
+            gbRead.Controls.Add(lblBacnetObjectInstance);
+            gbRead.Controls.Add(txtBacnetObjectInstance);
+
+            lblBacnetProperty = MakeLabel("Özellik", 222, 80);
+            cmbBacnetProperty = new ComboBox();
+            cmbBacnetProperty.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbBacnetProperty.SetBounds(262, 77, 120, 22);
+            cmbBacnetProperty.Items.AddRange(new object[] {
+                "Present Value",
+                "Object Name",
+                "Status Flags",
+                "Event State",
+                "Reliability",
+                "Out Of Service",
+                "Units"
+            });
+            cmbBacnetProperty.SelectedIndex = 0;
+            gbRead.Controls.Add(lblBacnetProperty);
+            gbRead.Controls.Add(cmbBacnetProperty);
+
+            btnBacnetWhoIs = new Button();
+            btnBacnetWhoIs.Text = "Who-Is";
+            btnBacnetWhoIs.SetBounds(390, 77, 70, 25);
+            btnBacnetWhoIs.Click += OnBacnetWhoIs;
+            gbRead.Controls.Add(btnBacnetWhoIs);
 
             lblSummary = new Label();
             lblSummary.SetBounds(10, 80, 462, 16);
@@ -1114,11 +1177,12 @@ namespace ModbusScan
         private void ApplyMode()
         {
             bool rtu = SelectedIsRtu();
+            bool bacnet = SelectedIsBacnet();
 
-            lblIp.Visible = !rtu;
-            txtIp.Visible = !rtu;
-            lblTcpPort.Visible = !rtu;
-            txtPort.Visible = !rtu;
+            lblIp.Visible = !rtu && !bacnet;
+            txtIp.Visible = !rtu && !bacnet;
+            lblTcpPort.Visible = !rtu && !bacnet;
+            txtPort.Visible = !rtu && !bacnet;
 
             lblCom.Visible = rtu;
             cmbSerialPort.Visible = rtu;
@@ -1128,6 +1192,11 @@ namespace ModbusScan
             cmbParity.Visible = rtu;
             lblStop.Visible = rtu;
             cmbStop.Visible = rtu;
+
+            lblBacnetSubnet.Visible = bacnet;
+            txtBacnetSubnet.Visible = bacnet;
+            lblBacnetObject.Visible = bacnet;
+            txtBacnetObject.Visible = bacnet;
 
             if (rtu)
             {
@@ -1159,6 +1228,11 @@ namespace ModbusScan
                 UpdateScanSerialInfo();
                 if (gbScan != null && gbScan.Visible) { UpdateScanPanelSize(); RelayoutPanels(); }
             }
+        }
+
+        private bool SelectedIsBacnet()
+        {
+            return cmbMode.SelectedIndex == 2;
         }
 
         private void UpdateScanSerialInfo()
@@ -1330,6 +1404,7 @@ namespace ModbusScan
             }
 
             bool rtu = SelectedIsRtu();
+            bool bacnet = SelectedIsBacnet();
             btnConnect.Enabled = false;
             try
             {
@@ -1358,6 +1433,19 @@ namespace ModbusScan
                     _rtu.UnitId = unit;
                     _rtu.Connect(portName, baud, SelectedParity(), 8, SelectedStopBits(), timeoutMs);
                 }
+                else if (bacnet)
+                {
+                    string ip = txtIp.Text.Trim();
+                    string subnet = txtBacnetSubnet.Text.Trim();
+                    if (ip.Length == 0)
+                    {
+                        Log("IP adresi girilmedi.");
+                        UpdateConnectionState(false);
+                        return;
+                    }
+                    if (subnet.Length == 0) subnet = "255.255.255.0";
+                    _bacnet.Connect(ip, subnet, timeoutMs);
+                }
                 else
                 {
                     string ip = txtIp.Text.Trim();
@@ -1373,7 +1461,8 @@ namespace ModbusScan
                 }
 
                 int ms = (int)(DateTime.Now - t0).TotalMilliseconds;
-                Log("Bağlandı (" + (rtu ? "RS485" : "TCP") + "): " + Client.Description + " (unit " + unit + ") " + ms + " ms");
+                string modeName = rtu ? "RS485" : (bacnet ? "BACnet IP" : "TCP");
+                Log("Bağlandı (" + modeName + "): " + ClientDescription(modeName) + " " + ms + " ms");
                 UpdateConnectionState(true);
                 SaveSettings();
 
@@ -1385,10 +1474,17 @@ namespace ModbusScan
             }
         }
 
+        private string ClientDescription(string modeName)
+        {
+            if (modeName == "BACnet IP") return _bacnet.Description;
+            return Client != null ? Client.Description : "";
+        }
+
         private void OnDisconnect(object sender, EventArgs e)
         {
             _tcp.Close();
             _rtu.Close();
+            _bacnet.Close();
             Log("Bağlantı kesildi.");
             UpdateConnectionState(false);
         }
@@ -1397,7 +1493,8 @@ namespace ModbusScan
         {
             btnConnect.Enabled = !connected;
             btnDisconnect.Enabled = connected;
-            btnRead.Enabled = connected;
+            bool modbus = connected && !SelectedIsBacnet();
+            btnRead.Enabled = modbus;
             cmbMode.Enabled = !connected;
             txtIp.Enabled = !connected;
             txtPort.Enabled = !connected;
@@ -1407,13 +1504,19 @@ namespace ModbusScan
             cmbParity.Enabled = !connected;
             cmbStop.Enabled = !connected;
             lblStatus.Text = connected
-                ? "Durum: bağlı → " + Client.Description
+                ? "Durum: bağlı → " + ClientDescription(SelectedIsRtu() ? "RS485" : (SelectedIsBacnet() ? "BACnet IP" : "TCP"))
                 : "Durum: bağlı değil";
             lblStatus.ForeColor = connected ? Color.FromArgb(0, 128, 0) : Color.Gray;
         }
 
         private void OnRead(object sender, EventArgs e)
         {
+            if (SelectedIsBacnet())
+            {
+                OnBacnetRead(sender, e);
+                return;
+            }
+
             int address, quantity, timeoutMs;
             if (!int.TryParse(txtAddress.Text.Trim(), out address) || address < 0 || address > 65535)
             {
@@ -1464,6 +1567,137 @@ namespace ModbusScan
                 " → " + read.Data.Length + " bayt, " + read.Requests + " istek, " + read.ElapsedMilliseconds + " ms" +
                 (read.ErrorCount > 0 ? ", " + read.ErrorCount + " kayıt hatalı" : ""));
             if (read.StopReason != null) Log("DURDU: " + read.StopReason);
+        }
+
+        private void OnBacnetRead(object sender, EventArgs e)
+        {
+            if (!_bacnet.IsConnected)
+            {
+                lblSummary.Text = "Önce Bağlan butonuyla BACnet IP bağlantısı kurun.";
+                return;
+            }
+
+            int timeoutMs;
+            if (!int.TryParse(txtTimeout.Text.Trim(), out timeoutMs) || timeoutMs < 100) timeoutMs = 2000;
+
+            string objectType = cmbBacnetObjectType.Text;
+            string instance = txtBacnetObjectInstance.Text.Trim();
+            string objectId = objectType + ":" + instance;
+
+            BacNetEnums.BACNET_PROPERTY_ID propId;
+            switch (cmbBacnetProperty.SelectedIndex)
+            {
+                case 1: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_OBJECT_NAME; break;
+                case 2: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_STATUS_FLAGS; break;
+                case 3: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_EVENT_STATE; break;
+                case 4: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_RELIABILITY; break;
+                case 5: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_OUT_OF_SERVICE; break;
+                case 6: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_UNITS; break;
+                default: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE; break;
+            }
+
+            // Cihaz ID'si: unit id alanından al (varsayılan 1)
+            byte deviceId;
+            if (!byte.TryParse(txtUnit.Text.Trim(), out deviceId)) deviceId = 1;
+
+            DateTime start = DateTime.Now;
+            try
+            {
+                string value = _bacnet.ReadProperty(deviceId, objectId, propId, timeoutMs);
+                int ms = (int)(DateTime.Now - start).TotalMilliseconds;
+
+                ShowBacnetRead(deviceId, objectId, cmbBacnetProperty.Text, value, ms);
+                Log("BACNET OKUMA DevID=" + deviceId + " " + objectId + " " + cmbBacnetProperty.Text +
+                    " → " + value + " (" + ms + " ms)");
+            }
+            catch (Exception ex)
+            {
+                lblSummary.Text = "Hata: " + ShortMessage(ex);
+                lblSummary.ForeColor = Color.Firebrick;
+                Log("BACNET OKUMA HATA: " + ex.Message);
+            }
+        }
+
+        private void ShowBacnetRead(byte deviceId, string objectId, string propertyName, string value, int ms)
+        {
+            ShowScanResults(false);
+            grid.SuspendLayout();
+            grid.Rows.Clear();
+
+            int rowIndex = grid.Rows.Add(new object[] {
+                "1",
+                objectId,
+                value,
+                deviceId + " · " + propertyName
+            });
+            grid.ResumeLayout();
+
+            lblSummary.Text = "1 kayıt · " + ms + " ms · çift tık: yaz · Tanım'a Ctrl+V, Delete: temizle";
+            lblSummary.ForeColor = Color.DimGray;
+        }
+
+        private void OnBacnetWhoIs(object sender, EventArgs e)
+        {
+            if (!_bacnet.IsConnected)
+            {
+                lblSummary.Text = "Önce Bağlan butonuyla BACnet IP bağlantısı kurun.";
+                return;
+            }
+
+            int timeoutMs;
+            if (!int.TryParse(txtTimeout.Text.Trim(), out timeoutMs) || timeoutMs < 500) timeoutMs = 3000;
+
+            btnBacnetWhoIs.Enabled = false;
+            btnBacnetWhoIs.Text = "Aranıyor...";
+
+            System.Threading.Thread worker = new System.Threading.Thread(delegate()
+            {
+                try
+                {
+                    var devices = _bacnet.WhoIs(timeoutMs);
+                    Ui(delegate()
+                    {
+                        btnBacnetWhoIs.Enabled = true;
+                        btnBacnetWhoIs.Text = "Who-Is";
+                        ShowBacnetDevices(devices);
+                        lblSummary.Text = "BACnet Who-Is: " + devices.Count + " cihaz bulundu (" + timeoutMs + " ms)";
+                        Log("BACnet Who-Is: " + devices.Count + " cihaz bulundu");
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Ui(delegate()
+                    {
+                        btnBacnetWhoIs.Enabled = true;
+                        btnBacnetWhoIs.Text = "Who-Is";
+                        lblSummary.Text = "Who-Is hatası: " + ShortMessage(ex);
+                        lblSummary.ForeColor = Color.Firebrick;
+                        Log("BACnet Who-Is hatası: " + ex.Message);
+                    });
+                }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        private void ShowBacnetDevices(List<BacNetRemoteDeviceInfo> devices)
+        {
+            ShowScanResults(false);
+            grid.SuspendLayout();
+            grid.Rows.Clear();
+
+            for (int i = 0; i < devices.Count; i++)
+            {
+                var dev = devices[i];
+                grid.Rows.Add(new object[] {
+                    (i + 1).ToString(),
+                    "Dev " + dev.InstanceNumber,
+                    dev.VendorId.ToString(),
+                    dev.EndPoint.Address.ToString() + ":" + dev.EndPoint.Port
+                });
+            }
+
+            grid.ResumeLayout();
         }
 
         /// <summary>Parçalı okuma ilerlemesini durum satırında gösterir; büyük okumalarda pencere donmuş görünmesin.</summary>
@@ -2036,6 +2270,7 @@ namespace ModbusScan
             if (firstCheckTimer != null) firstCheckTimer.Stop();
             _tcp.Close();
             _rtu.Close();
+            _bacnet.Close();
             base.OnFormClosing(e);
         }
 
