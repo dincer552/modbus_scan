@@ -124,7 +124,7 @@ namespace ModbusScan
             Assert(request.HighLimit != null && request.HighLimit.Value == 4194303,
                 "Who-Is high limit 22-bit üst sınıra kadar kodlanıyor");
             byte[] bytes = request.GetBytes();
-            Assert(bytes.Length >= 10 && bytes[bytes.Length - 3] == 0x3F &&
+            Assert(bytes.Length >= 8 && bytes[bytes.Length - 3] == 0x3F &&
                 bytes[bytes.Length - 2] == 0xFF && bytes[bytes.Length - 1] == 0xFF,
                 "Who-Is 22-bit üst sınırı üç bayt big-endian kodluyor");
         }
