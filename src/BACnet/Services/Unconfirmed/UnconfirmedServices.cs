@@ -10,7 +10,7 @@ namespace ModbusScan.BACnet.Services.Unconfirmed
 {
     public class UnconfirmedServices
     {
-        public void WhoIs(UInt16 startAddress = UInt16.MinValue, UInt16 endAddress = UInt16.MaxValue, int timeOut = 1000)
+        public void WhoIs(uint startAddress = 0, uint endAddress = 4194303, int timeOut = 1000)
         {
             var apdu = new WhoIs(startAddress, endAddress);
             var npdu = new BacNetIpNpdu();
