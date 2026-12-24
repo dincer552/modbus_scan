@@ -116,6 +116,22 @@ namespace ModbusScan
                 "Signed integer -900000 için 3 bayt");
         }
 
+        private static void TestWhoIsRange()
+        {
+            BacNetIpClient.ValidateWhoIsRange(0, 4194303);
+            Assert(true, "BACnet 22-bit Device ID aralığı kabul ediliyor");
+
+            bool rejected = false;
+            try { BacNetIpClient.ValidateWhoIsRange(4194304, 4194304); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Assert(rejected, "BACnet Device ID üst sınırı reddediliyor");
+
+            rejected = false;
+            try { BacNetIpClient.ValidateWhoIsRange(100, 99); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Assert(rejected, "Who-Is aralığında başlangıç bitişi aşamıyor");
+        }
+
         private static void TestReadTimeout()
         {
             BacNetDevice.Instance.Waiter = 123;
@@ -144,6 +160,7 @@ namespace ModbusScan
                 TestBooleanWriteEncoding();
                 TestWriteSafetyAndTypes();
                 TestSignedIntegerLength();
+                TestWhoIsRange();
                 TestReadTimeout();
                 Console.WriteLine();
                 Console.WriteLine("BACnet SelfTest: " + _count + " kontrol başarılı.");
