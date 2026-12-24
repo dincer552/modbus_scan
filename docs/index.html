@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>ModbusScan | Geliştirme Portalı</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121e30;--line:#26364d;--text:#e7eef8;--muted:#9aabc0;--accent:#55c2a5;--blue:#80b8ff}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(150deg,#101c30,#0b1220 55%);color:var(--text);font:14px/1.55 "Segoe UI",Arial,sans-serif}
+main{max-width:1120px;margin:auto;padding:28px 20px 60px}header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 0 26px;border-bottom:1px solid var(--line)}
+h1{font-size:25px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;margin:0 0 7px}.muted{color:var(--muted)}.small{font-size:12px}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:4px 9px;color:var(--muted);font-size:11px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 24px}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}.card{background:rgba(18,30,48,.94);border:1px solid var(--line);border-radius:13px;padding:16px;min-width:0}.span4{grid-column:span 4}.span6{grid-column:span 6}.span8{grid-column:span 8}.span12{grid-column:span 12}
+.stat{font-size:23px;font-weight:700;margin:5px 0}.links{display:flex;flex-wrap:wrap;gap:9px;margin-top:10px}.link{display:inline-block;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px}
+ul{padding-left:18px;margin:8px 0}li{margin:5px 0}.status{font-size:11px;border-radius:6px;padding:3px 7px;background:#173d36;color:#91e2ca}.todo{background:#3d321b;color:#f0d18c}
+.task{padding:10px 0;border-top:1px solid var(--line)}.task:first-of-type{border-top:0}.task p{margin:3px 0 7px;color:var(--muted);font-size:12px}
+footer{border-top:1px solid var(--line);margin-top:24px;padding-top:14px;color:var(--muted);font-size:11px}
+@media(max-width:760px){.span4,.span6,.span8{grid-column:span 12}main{padding:18px 14px 40px}h1{font-size:21px}}
+</style></head>
+<body><main>
+<header><div><h1>ModbusScan · Geliştirme Portalı</h1><div class="muted small">Modbus TCP + RTU · yol haritası, kaynak kod, test ve rakip referansları</div></div><div><span class="pill">main</span> <span class="pill">v0.36.1</span></div></header>
+<nav><a class="link" href="#project">Proje</a><a class="link" href="#roadmap">Yol haritası</a><a class="link" href="#engineering">Kod alanları</a><a class="link" href="#benchmarks">Rakipler</a><a class="link" href="#quality">Kalite</a></nav>
+<section id="project" class="grid">
+<div class="card span4"><div class="muted small">Son yayın</div><div class="stat">v0.36.1</div><span class="status">Release mevcut</span><div class="links"><a class="link" href="https://github.com/dincer552/modbus_scan/releases/latest">EXE indir / Release</a></div></div>
+<div class="card span4"><div class="muted small">Protokoller</div><div class="stat">TCP + RTU</div><div class="muted small">Bu portal yalnızca Modbus geliştirmelerini kapsar. BACnet kapsam dışıdır.</div></div>
+<div class="card span4"><div class="muted small">Ana geliştirme dalı</div><div class="stat">main</div><div class="links"><a class="link" href="https://github.com/dincer552/modbus_scan/tree/main">Kaynak kod</a><a class="link" href="https://github.com/dincer552/modbus_scan/actions">Actions</a></div></div>
+<div class="card span12"><h2>Projenin korunacak avantajları</h2><div class="grid">
+<div class="span4"><h3>Hata toleranslı okuma</h3><div class="muted small">ReadTolerant, parça okuma ve tek kayıt fallback; illegal address diğer kayıtları durdurmamalı.</div></div>
+<div class="span4"><h3>RS485 tarama</h3><div class="muted small">Unit ID + baud/parity/stop kombinasyonları + segment planı.</div></div>
+<div class="span4"><h3>Saha kullanım kolaylığı</h3><div class="muted small">Tek EXE, tanım sütunu, Excel yapıştırma, decode/word order, EBM paneli ve ayar kalıcılığı.</div></div>
+</div></div></section>
+<section id="roadmap" class="grid" style="margin-top:14px">
+<div class="card span6"><h2>P0 · İlk sprint</h2>
+<div class="task"><span class="status">Öncelik 1</span><h3>Auto-poll / sürekli okuma</h3><p>Interval ms, başlat/durdur, UI thread güvenliği; tarama ve yazma sırasında çakışmayı engelle.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20Auto-poll%20%2F%20s%C3%BCrekli%20okuma&body=Interval%20(ms)%2C%20Start%2FStop%2C%20arka%20plan%20poll%2C%20tarama%20ve%20yazma%20ile%20%C3%A7ak%C4%B1%C5%9Fma%20kontrol%C3%BC%2C%20hata%20durumunda%20davran%C4%B1%C5%9F%20ve%20testler.">Issue oluştur →</a></div>
+<div class="task"><span class="status">Öncelik 2</span><h3>FC15 · Write Multiple Coils</h3><p>Çoklu coil seçimi/aralık girişi, bit paketleme, onay ve yazma sonrası doğrulama.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20FC15%20Write%20Multiple%20Coils&body=FC15%20protokol%20metodu%2C%20coil%20toplu%20yazma%20UI%2C%20bit%20packing%2C%20limit%20kontrolleri%2C%20testler.">Issue oluştur →</a></div>
+<div class="task"><span class="status">Öncelik 3</span><h3>CSV dışa aktarma</h3><p>Sonuç tablosu, adres, değer, decode, tanım, zaman damgası ve hata bilgisini UTF-8 CSV olarak dışa aktar.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20CSV%20export&body=Okuma%20ve%20tarama%20tablolar%C4%B1%20i%C3%A7in%20UTF-8%20CSV%20export%2C%20kolon%20se%C3%A7imi%2C%20dosya%20ad%C4%B1%20ve%20testler.">Issue oluştur →</a></div>
+<div class="task"><span class="status">Öncelik 4</span><h3>Ham frame / iletişim günlüğü</h3><p>TX/RX hex, timestamp, TCP transaction ID veya RTU CRC sonucu; aç/kapatılabilir panel ve dosyaya kaydetme.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20TX%2FRX%20frame%20monitor&body=TCP%20MBAP%20ve%20RTU%20frame%20hex%20log%2C%20timestamp%2C%20TX%2FRX%20ayr%C4%B1m%C4%B1%2C%20filtre%20ve%20dosyaya%20kaydetme.">Issue oluştur →</a></div>
+</div>
+<div class="card span6"><h2>P1 · Orta vadeli</h2>
+<div class="task"><h3>TCP cihaz / Unit ID tarama</h3><p>IP aralığı veya subnet, port ve Unit ID taraması; rate-limit ve iptal.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20TCP%20IP%20ve%20Unit%20ID%20scanner">Issue oluştur →</a></div>
+<div class="task"><h3>FC22 + FC23</h3><p>Mask Write Register ve Read/Write Multiple Registers; protokol doğrulama ve UI.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20FC22%20ve%20FC23">Issue oluştur →</a></div>
+<div class="task"><h3>RTU-over-TCP</h3><p>TCP socket üzerinde RTU ADU + CRC; gateway uyumluluğu, timeout ve frame testleri.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20RTU-over-TCP">Issue oluştur →</a></div>
+<div class="task"><h3>Yazma sonrası otomatik okuma</h3><p>FC05/06/15/16 sonrası hedef aralığı tekrar okuyup doğrulama durumu göster.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20Write%20verify%20readback">Issue oluştur →</a></div>
+<div class="task"><h3>Favori cihazlar ve CSV şablon</h3><p>TCP/COM/Unit/segment seti profilleri; tanım ve segmentleri içe/dışa aktar.</p><a href="https://github.com/dincer552/modbus_scan/issues/new?title=Modbus%3A%20Device%20profiles%20and%20CSV%20templates">Issue oluştur →</a></div>
+</div>
+<div class="card span6"><h2>P2 · Ürün deneyimi</h2><ul><li>Trend grafiği ve tek/çoklu register geçmişi</li><li>Çoklu bağlantı / çoklu cihaz izleme</li><li>Log filtreleme ve dosyaya kaydetme</li><li>İngilizce arayüz seçeneği</li><li>Modbus Slave simülatörü</li><li>Koyu tema ve erişilebilir kompakt UI</li></ul><a href="https://github.com/dincer552/modbus_scan/issues/new?title=ModbusScan%20UX%20ve%20P2%20%C3%B6zellikleri">P2 iş paketi aç →</a></div>
+<div class="card span6"><h2>P3 · Teknik kalite</h2><ul><li>TCP/RTU protokol testlerini ayrı test projesine taşı</li><li>Exception kodları: standart İngilizce isim + Türkçe açıklama</li><li>İptal/timeout/arka plan thread tutarlılığı</li><li>.NET 8 self-contained geçişini ayrı dalda ölç</li><li>NModbus/libmodbus bağımlılık kararını benchmark ile ver</li></ul><a href="https://github.com/dincer552/modbus_scan/issues/new?title=ModbusScan%20teknik%20kalite%20P3">P3 iş paketi aç →</a></div>
+</section>
+<section id="engineering" class="grid" style="margin-top:14px">
+<div class="card span6"><h2>Kod alanları</h2><ul>
+<li><a href="https://github.com/dincer552/modbus_scan/blob/main/src/ModbusTcp.cs">ModbusTcp.cs</a> — ortak client, TCP, PDU, decode ve yazma</li>
+<li><a href="https://github.com/dincer552/modbus_scan/blob/main/src/ModbusRtu.cs">ModbusRtu.cs</a> — RTU, seri port, CRC16, DTR/RTS</li>
+<li><a href="https://github.com/dincer552/modbus_scan/blob/main/src/MainForm.cs">MainForm.cs</a> — WinForms UI ve tarama akışları</li>
+<li><a href="https://github.com/dincer552/modbus_scan/blob/main/src/WriteDialog.cs">WriteDialog.cs</a> — yazma diyaloğu</li>
+<li><a href="https://github.com/dincer552/modbus_scan/tree/main/tools">tools/</a> — build/test yardımcıları</li>
+<li><a href="https://github.com/dincer552/modbus_scan/tree/main/.github/workflows">GitHub Actions</a> — CI ve release</li>
+</ul></div>
+<div class="card span6"><h2>Test ve yayın bağlantıları</h2><ul>
+<li><a href="https://github.com/dincer552/modbus_scan/actions">Tüm Actions çalışmaları</a></li>
+<li><a href="https://github.com/dincer552/modbus_scan/actions/workflows/build-and-release.yml">Build & Release workflow</a></li>
+<li><a href="https://github.com/dincer552/modbus_scan/releases">Tüm sürümler</a></li>
+<li><a href="https://github.com/dincer552/modbus_scan/releases/latest">Son EXE</a></li>
+<li><a href="https://github.com/dincer552/modbus_scan/commits/main">Main commit geçmişi</a></li>
+<li><a href="https://github.com/dincer552/modbus_scan/issues">Issues / görev takibi</a></li>
+</ul></div></section>
+<section id="benchmarks" class="grid" style="margin-top:14px">
+<div class="card span12"><h2>Açık kaynak referansları</h2><div class="grid">
+<div class="span4"><h3><a href="https://github.com/sanny32/OpenModScan">OpenModScan</a></h3><div class="muted small">TCP/RTU, RTU-over-TCP, FC15, FC22, scanner ve message parser. FC15 ve frame monitor tasarımı için iyi referans.</div></div>
+<div class="span4"><h3><a href="https://github.com/ClassicDIY/ModbusTool">ClassicDIY ModbusTool</a></h3><div class="muted small">Master + Slave, TCP/UDP/RTU, import/export ve polling. Simülatör ve profil özellikleri için referans.</div></div>
+<div class="span4"><h3><a href="https://github.com/elbarbas/QModMaster">QModMaster</a></h3><div class="muted small">TCP/RTU ve bus monitor. Eski/az bakım gören upstream olduğundan güncellik kontrolüyle kullan.</div></div>
+<div class="span4"><h3><a href="https://github.com/serhmarch/ModbusTools">ModbusTools</a></h3><div class="muted small">TCP/UDP/RTU/ASCII, RTU/ASCII over TCP/UDP, client/server ve geniş FC kapsamı.</div></div>
+<div class="span4"><h3><a href="https://github.com/epsilonrt/mbpoll">mbpoll</a></h3><div class="muted small">CLI master; script, otomasyon ve protokol davranışı karşılaştırması için.</div></div>
+<div class="span4"><h3><a href="https://github.com/stephane/libmodbus">libmodbus</a></h3><div class="muted small">C protokol kütüphanesi; RTU/TCP uygulama davranışı ve test senaryoları için.</div></div>
+</div><p class="muted small">Karşılaştırma, projelerin açık README/repo açıklamalarındaki özelliklere dayanır; sürüm, platform ve lisans koşulları her entegrasyon öncesi yeniden incelenmelidir.</p></div></section>
+<section id="quality" class="grid" style="margin-top:14px">
+<div class="card span12"><h2>Geliştirme kuralları</h2><ul><li>Yalnızca Modbus TCP/RTU kapsamı; BACnet bu yol haritasının dışında.</li><li>Mevcut ReadTolerant, RS485 kombinasyon taraması, segment planı ve decode davranışı regresyon testleriyle korunmalı.</li><li>Yeni fonksiyonlar önce stream-injected testlerle, sonra sanal slave ve gerçek saha cihazıyla doğrulanmalı.</li><li>Uzun işler UI thread dışında; tek bağlantıda aynı anda çakışan transaction çalıştırılmamalı.</li><li>Her sürümde Windows build, Modbus self-test ve release asset kontrolü yapılmalı.</li><li>Geliştirme doğrudan <code>main</code> üzerinde yürütülür; PR açılmaz.</li></ul></div></section>
+<footer>ModbusScan geliştirme portalı · İçerik rapordaki önceliklere göre düzenlendi. Durum etiketleri yol haritası önceliğidir; henüz uygulanmış özellik iddiası değildir.</footer>
+</main></body></html>
