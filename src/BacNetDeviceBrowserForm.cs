@@ -31,7 +31,6 @@ namespace ModbusScan
         private volatile bool _cancelRequested;
         private bool _busy;
         private bool _bindingDevices;
-        private bool _bindingObjects;
         private uint _selectedDeviceId;
 
         public BacNetDeviceBrowserForm(BacNetIpClient client, int timeoutMs)
@@ -349,7 +348,6 @@ namespace ModbusScan
         private void ApplyObjectFilters()
         {
             if (_objectGrid == null) return;
-            _bindingObjects = true;
             _objectGrid.Rows.Clear();
             string search = (_objectSearch.Text ?? "").Trim();
             string selectedType = _objectTypeFilter.SelectedItem as string;
@@ -368,7 +366,6 @@ namespace ModbusScan
                 int rowIndex = _objectGrid.Rows.Add(id, type, obj.ObjectId.ToString(), "—", "Çift tık: özellikler");
                 _objectGrid.Rows[rowIndex].Tag = obj;
             }
-            _bindingObjects = false;
             _readValuesButton.Enabled = !_busy && _objectGrid.Rows.Count > 0;
             _openButton.Enabled = !_busy && SelectedObject() != null;
             if (_status != null && _objectGrid.Rows.Count != _allObjects.Count)
