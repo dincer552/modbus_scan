@@ -193,6 +193,14 @@ namespace ModbusScan
                 combo.ForeColor = Text;
                 combo.FlatStyle = FlatStyle.Flat;
             }
+            else if (control is NumericUpDown)
+            {
+                NumericUpDown number = (NumericUpDown)control;
+                number.BackColor = Color.FromArgb(10, 18, 31);
+                number.ForeColor = Text;
+                number.BorderStyle = BorderStyle.FixedSingle;
+                number.Font = new Font("Segoe UI", 8.25f);
+            }
             else if (control is Label)
             {
                 control.ForeColor = Text;
