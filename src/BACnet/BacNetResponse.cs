@@ -49,12 +49,14 @@ namespace ModbusScan.BACnet
             if (newDevice.InstanceNumber == BacNetDevice.Instance.DeviceId)
                 return;
 
-            BacNetRemoteDevice rem =
-                BacNetDevice.Instance.Remote.FirstOrDefault(s => s.InstanceNumber == newDevice.InstanceNumber);
-            if (rem != null)
-                BacNetDevice.Instance.Remote.Remove(rem);
-
-            BacNetDevice.Instance.Remote.Add(newDevice);
+            lock (BacNetDevice.Instance.Remote)
+            {
+                BacNetRemoteDevice rem =
+                    BacNetDevice.Instance.Remote.FirstOrDefault(s => s.InstanceNumber == newDevice.InstanceNumber);
+                if (rem != null)
+                    BacNetDevice.Instance.Remote.Remove(rem);
+                BacNetDevice.Instance.Remote.Add(newDevice);
+            }
         }
 
         public void ReceivedIHave(BacNetRawMessage msg)
@@ -160,6 +162,7 @@ namespace ModbusScan.BACnet
                 BacNetDevice.Instance.Waiter = new ArrayList();
                 return;
             }
+            if (apdu.Obj.Properties.Count == 0) return;
             if (BacNetDevice.Instance.Waiter is int && Convert.ToInt32(BacNetDevice.Instance.Waiter) == apdu.InvokeId)
                 BacNetDevice.Instance.Waiter = apdu.Obj.Properties[0].Values;
         }
@@ -190,7 +193,17 @@ namespace ModbusScan.BACnet
 
         public void ReceivedErrorAck(BacNetRawMessage msg)
         {
-            ErrorAck apdu = new ErrorAck(msg.Apdu);
+            ErrorAck apdu;
+            try
+            {
+                apdu = new ErrorAck(msg.Apdu);
+            }
+            catch (Exception ex)
+            {
+                _logger.WarnException("Malformed BACnet Error response", ex);
+                return;
+            }
+
             if (apdu.ServiceChoise == 12)
             {
                 ArrayList res = new ArrayList();

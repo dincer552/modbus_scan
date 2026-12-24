@@ -2,8 +2,8 @@
 using System.Reflection;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("0.34.0")]
-[assembly: AssemblyFileVersion("0.34.0")]
+[assembly: AssemblyVersion("0.35.0")]
+[assembly: AssemblyFileVersion("0.35.0")]
 [assembly: AssemblyTitle("Modbus Test")]
 [assembly: AssemblyProduct("ModbusScan")]
 

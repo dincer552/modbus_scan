@@ -1,87 +1,93 @@
 using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Linq;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
-using System.Threading;
-using ModbusScan.BACnet.Types;
+using ModbusScan.BACnet;
 
 namespace ModbusScan.BACnet.Network
 {
-    public class BacNetIpNetwork : IBacNetNetwork
+    /// <summary>BACnet/IP UDP transport bound to one local IPv4 interface.</summary>
+    public class BacNetIpNetwork : IBacNetNetwork, IDisposable
     {
-        private NLog.Logger _logger = NLog.LogManager.GetCurrentClassLogger();
-        private static readonly object SyncRoot = new Object();
+        private static readonly object SyncRoot = new object();
+        private readonly IPAddress _address;
+        private readonly IPAddress _broadcast;
+        private readonly int _udpPort;
+        private bool _disposed;
 
-        public BacNetIpNetwork(IPAddress address, IPAddress mask,  int udpport = 47808)
+        public BacNetIpNetwork(IPAddress address, IPAddress mask, int udpPort = 47808)
         {
+            if (address == null || address.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException("BACnet/IP yerel adresi IPv4 olmalı.", "address");
+            if (mask == null || mask.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException("BACnet/IP alt ağ maskesi IPv4 olmalı.", "mask");
+            if (udpPort < 1 || udpPort > 65535)
+                throw new ArgumentOutOfRangeException("udpPort");
+
             byte[] addressBytes = address.GetAddressBytes();
             byte[] maskBytes = mask.GetAddressBytes();
             byte[] broadcastBytes = new byte[4];
-            for (int i = 0; i < addressBytes.Length; i++)
-            {
-                broadcastBytes[i] = (byte)(addressBytes[i] | (255 - maskBytes[i]));
-            }
-            Address = address;
-            UdpPort = udpport;
-            Broadcast = new IPAddress(broadcastBytes);
+            for (int i = 0; i < 4; i++)
+                broadcastBytes[i] = (byte)(addressBytes[i] | (byte)~maskBytes[i]);
 
-            if (BacNetDevice.Instance.Listener != null)
+            _address = address;
+            _broadcast = new IPAddress(broadcastBytes);
+            _udpPort = udpPort;
+
+            BacNetDevice device = BacNetDevice.Instance;
+            if (device.Listener != null)
             {
-                BacNetDevice.Instance.Remote.Clear();
-                BacNetDevice.Instance.Listen = false;
-                Send(new byte[1], new IPEndPoint(Broadcast, UdpPort));
-                Thread.Sleep(100);
+                device.Listener.Close();
+                device.Listener = null;
             }
 
-            BacNetDevice.Instance.Listener = new BacNetListener(Address);
+            lock (device.Remote)
+                device.Remote.Clear();
+
+            // BacNetServices.Execute sends through this singleton transport.
+            device.Network = this;
+            try
+            {
+                device.Listener = new BacNetListener(_address, _udpPort);
+            }
+            catch
+            {
+                device.Network = null;
+                throw;
+            }
         }
-
-        private IPAddress Address { get; set; }
-        private IPAddress Broadcast { get; set; }
-
-        private int UdpPort { get; set; }
 
         public void Send(byte[] message, IPEndPoint endPoint = null)
         {
+            if (_disposed) throw new ObjectDisposedException("BacNetIpNetwork");
+            if (message == null || message.Length == 0)
+                throw new ArgumentException("BACnet mesajı boş olamaz.", "message");
+
             lock (SyncRoot)
             {
-                var udpSendClient = new UdpClient() {EnableBroadcast = true};
-                udpSendClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                try
+                using (UdpClient udp = new UdpClient(AddressFamily.InterNetwork))
                 {
-                    udpSendClient.Client.Bind(new IPEndPoint(Address, UdpPort));
+                    udp.EnableBroadcast = true;
+                    udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                    udp.Client.Bind(new IPEndPoint(_address, _udpPort));
+                    IPEndPoint destination = endPoint ?? new IPEndPoint(_broadcast, _udpPort);
+                    udp.Send(message, message.Length, destination);
                 }
-                catch (Exception ex)
-                {
-                    _logger.ErrorException("Bind error", ex);
-                    return;
-                }
-
-
-                if (endPoint == null)
-                    udpSendClient.Connect(Broadcast, UdpPort);
-                else
-                    udpSendClient.Connect(endPoint.Address, endPoint.Port);
-
-
-                udpSendClient.Send(message, message.Length);
-
-                udpSendClient.Close();
-
-                /*var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-                var ep = new IPEndPoint(Broadcast, 47808);
-
-                s.SendTo(message, ep);
-                s.Close();*/
             }
         }
 
-        private void Completed(IAsyncResult ar)
+        public void Dispose()
         {
-            //throw new NotImplementedException();
+            if (_disposed) return;
+            _disposed = true;
+
+            BacNetDevice device = BacNetDevice.Instance;
+            if (device.Listener != null)
+            {
+                device.Listener.Close();
+                device.Listener = null;
+            }
+            if (Object.ReferenceEquals(device.Network, this))
+                device.Network = null;
         }
     }
 }

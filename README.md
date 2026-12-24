@@ -170,6 +170,20 @@ Denetim `api.github.com` yerine `https://github.com/dincer552/modbus_scan/releas
 
 > Exe'nin olduğu klasöre yazma iznin yoksa (ör. `Program Files`) indirme doğrulanır ama değişim başarısız olur; satır nedeni yazar. Bu durumda **Sayfayı aç** ile indirip kendin yerleştirebilirsin.
 
+## BACnet/IP kullanımı
+
+BACnet/IP, Modbus TCP ve RS485 ekranlarını sıkıştırmamak için üç ayrı pencereye ayrılmıştır:
+
+1. **Bağlantı ayarları:** BACnet'e bağlı yerel IPv4 ağ kartı, alt ağ maskesi, UDP portu (varsayılan 47808) ve yanıt zaman aşımı seçilir.
+2. **Cihaz ve nesne listesi:** Who-Is / I-Am ile cihazlar bulunur. Bir cihaz seçildiğinde Device nesnesinin Object_List özelliği okunur ve cihazdaki BACnet nesneleri listelenir.
+3. **Nesne özellikleri ve değer:** Bir nesne açıldığında Object Name, Description, Present Value, Out Of Service, Status Flags, Event State, Reliability, Units ve desteklenen diğer yaygın özellikler tek tek okunur. Her özellik ayrı bir değer penceresinde görüntülenir.
+
+**Yazma güvenliği:** Bu sürümde Present Value yalnızca Analog/Binary/Multi-state Output ve Value nesnelerinde; Out Of Service ise desteklenen Analog/Binary/Multi-state nesnelerinde düzenlemeye açılır. Diğer özellikler salt okunur görünür. Yazma öncesi onay istenir, BACnet WriteProperty Priority 10 ile gönderilir ve ardından değer tekrar okunur. Cihazın kendi yazma kısıtları her zaman geçerlidir.
+
+**Ağ sınırı:** Şu an yerel alt ağ BACnet/IP yayın keşfi desteklenir. Farklı IP alt ağları üzerinden keşif için BBMD / Foreign Device Registration henüz desteklenmez. BACnet MS/TP bu BACnet/IP akışının parçası değildir.
+
+---
+
 ## Geliştirme
 
 ### Derleme

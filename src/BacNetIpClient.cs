@@ -1,170 +1,322 @@
-﻿using System;
+using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Net;
-using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using ModbusScan.BACnet;
 using ModbusScan.BACnet.Network;
 using ModbusScan.BACnet.Types;
-using ModbusScan.BACnet.Services.Unconfirmed;
-using ModbusScan.BACnet.Services.Confirmed;
-using ModbusScan.BACnet.Services.Acknowledgement;
 
 namespace ModbusScan
 {
-    /// <summary>
-    /// Keşfedilen BACnet cihaz bilgisi.
-    /// </summary>
     public class BacNetRemoteDeviceInfo
     {
         public uint InstanceNumber;
         public IPEndPoint EndPoint;
         public uint VendorId;
         public string ObjectName;
+        public uint MaxApduLength;
+        public BacNetEnums.BACNET_SEGMENTATION Segmentation;
     }
 
     /// <summary>
-    /// BACnet IP istemcisi: Who-Is cihaz keşfi ve ReadProperty okuma destekler.
-    /// UDP port 47808 üzerinden çalışır, BACsharp kütüphanesini kullanır.
+    /// BACnet/IP client for local-subnet discovery, object-list enumeration,
+    /// property reads and guarded writes.
     /// </summary>
     public class BacNetIpClient : IDisposable
     {
         private BacNetIpNetwork _network;
-        private IPAddress _localAddress;
-        private IPAddress _subnetMask;
-        private int _udpPort = 47808;
         private string _description = "";
+        private int _udpPort = 47808;
 
         public bool IsConnected { get { return _network != null; } }
-
         public string Description { get { return _description; } }
-
         public List<BacNetRemoteDeviceInfo> DiscoveredDevices { get; private set; }
 
-        /// <summary>BACnet IP arayüzünü başlatır ve dinleyiciyi çalıştırır.</summary>
         public BacNetIpClient()
         {
             DiscoveredDevices = new List<BacNetRemoteDeviceInfo>();
         }
 
-        public void Connect(string ip, string subnetMask, int timeoutMs)
+        public void Connect(string localIp, string subnetMask, int timeoutMs, int udpPort)
         {
+            if (timeoutMs < 100) throw new ArgumentOutOfRangeException("timeoutMs", "Zaman aşımı en az 100 ms olmalı.");
+            if (udpPort < 1 || udpPort > 65535) throw new ArgumentOutOfRangeException("udpPort", "UDP portu 1..65535 olmalı.");
+
+            IPAddress address;
+            IPAddress mask;
+            if (!IPAddress.TryParse(localIp, out address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+                throw new ArgumentException("Yerel BACnet/IP IPv4 adresi geçersiz.", "localIp");
+            if (!IPAddress.TryParse(subnetMask, out mask) || mask.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+                throw new ArgumentException("Alt ağ maskesi geçersiz.", "subnetMask");
+
             Close();
-            _localAddress = IPAddress.Parse(ip);
-            _subnetMask = IPAddress.Parse(subnetMask);
-            _network = new BacNetIpNetwork(_localAddress, _subnetMask, _udpPort);
-            _description = ip + ":" + _udpPort;
+            _udpPort = udpPort;
+            try
+            {
+                _network = new BacNetIpNetwork(address, mask, _udpPort);
+                _description = address + ":" + _udpPort;
+            }
+            catch
+            {
+                _network = null;
+                _description = "";
+                throw;
+            }
+        }
+
+        public void Connect(string localIp, string subnetMask, int timeoutMs)
+        {
+            Connect(localIp, subnetMask, timeoutMs, 47808);
         }
 
         public void Close()
         {
+            BacNetIpNetwork network = _network;
+            _network = null;
+            if (network != null)
+            {
+                try { network.Dispose(); }
+                catch { }
+            }
+            else
+            {
+                try
+                {
+                    if (BacNetDevice.Instance.Listener != null)
+                    {
+                        BacNetDevice.Instance.Listener.Close();
+                        BacNetDevice.Instance.Listener = null;
+                    }
+                    BacNetDevice.Instance.Network = null;
+                }
+                catch { }
+            }
+
             try
             {
-                BacNetDevice.Instance.Listen = false;
+                lock (BacNetDevice.Instance.Remote)
+                    BacNetDevice.Instance.Remote.Clear();
             }
-            catch (Exception) { }
-            _network = null;
+            catch { }
+
+            DiscoveredDevices.Clear();
             _description = "";
         }
 
-        /// <summary>Who-Is yayın gönderir ve gelen I-Am cevaplarını toplayarak cihaz listesini doldurur.</summary>
         public List<BacNetRemoteDeviceInfo> WhoIs(int timeoutMs)
         {
+            if (!IsConnected) throw new InvalidOperationException("Önce BACnet/IP bağlantısı kurun.");
+            if (timeoutMs < 100) timeoutMs = 3000;
+
             DiscoveredDevices.Clear();
+            lock (BacNetDevice.Instance.Remote)
+                BacNetDevice.Instance.Remote.Clear();
 
-            try
-            {
-                // Who-Is yayınını gönder (tüm cihazlar)
-                BacNetDevice.Instance.Services.Unconfirmed.WhoIs(0, 65535, timeoutMs);
-            }
-            catch (Exception)
-            {
-                // Yayın gönderilemezse boş liste döner
-            }
+            BacNetDevice.Instance.Services.Unconfirmed.WhoIs(0, 65535, timeoutMs);
 
-            // I-Am cevaplarını topla (BacNetListener arka planda çalışıyor, Remote listesini doldurur)
-            int waited = 0;
-            int pollInterval = 20;
-            while (waited < timeoutMs)
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            do
             {
-                Thread.Sleep(pollInterval);
-                waited += pollInterval;
-
                 lock (BacNetDevice.Instance.Remote)
                 {
-                    foreach (var dev in BacNetDevice.Instance.Remote)
+                    foreach (BacNetRemoteDevice dev in BacNetDevice.Instance.Remote)
                     {
-                        bool already = DiscoveredDevices.Exists(d => d.InstanceNumber == dev.InstanceNumber);
-                        if (!already)
+                        if (DiscoveredDevices.Exists(d => d.InstanceNumber == dev.InstanceNumber))
+                            continue;
+
+                        DiscoveredDevices.Add(new BacNetRemoteDeviceInfo
                         {
-                            DiscoveredDevices.Add(new BacNetRemoteDeviceInfo
-                            {
-                                InstanceNumber = dev.InstanceNumber,
-                                EndPoint = dev.EndPoint,
-                                VendorId = dev.VendorId != null ? dev.VendorId.Value : 0,
-                                ObjectName = ""
-                            });
-                        }
+                            InstanceNumber = dev.InstanceNumber,
+                            EndPoint = dev.EndPoint,
+                            VendorId = dev.VendorId != null ? dev.VendorId.Value : 0,
+                            MaxApduLength = dev.MaxApduLength != null ? dev.MaxApduLength.Value : 0,
+                            Segmentation = dev.Segmentation
+                        });
                     }
                 }
-            }
 
-            return DiscoveredDevices;
+                if (DateTime.UtcNow >= deadline) break;
+                Thread.Sleep(20);
+            }
+            while (true);
+
+            return new List<BacNetRemoteDeviceInfo>(DiscoveredDevices);
         }
 
-        /// <summary>Belirli bir cihazdan ReadProperty ile özellik okur.</summary>
-        public string ReadProperty(uint deviceId, string objectTypeAndInstance,
-                                   BacNetEnums.BACNET_PROPERTY_ID propertyId, int timeoutMs)
+        public List<BacNetObject> ReadObjectList(uint deviceId, int timeoutMs)
         {
-            if (!IsConnected) throw new InvalidOperationException("Bağlantı yok.");
+            BacNetProperty property = ReadPropertyRaw(deviceId, "DEV:" + deviceId.ToString(CultureInfo.InvariantCulture),
+                BacNetEnums.BACNET_PROPERTY_ID.PROP_OBJECT_LIST, timeoutMs);
 
-            BacNetRemoteDevice remote = null;
+            List<BacNetObject> objects = new List<BacNetObject>();
+            if (property == null || property.Values == null)
+                return objects;
+
+            foreach (object value in property.Values)
+            {
+                BacNetObject obj = value as BacNetObject;
+                if (obj != null)
+                    objects.Add(obj);
+            }
+
+            if (objects.Count == 0)
+                throw new InvalidOperationException("Cihaz Object_List döndürdü ancak nesne kimlikleri çözümlenemedi. Cihazın BACnet yanıtını ve Object_List desteğini kontrol edin.");
+
+            return objects;
+        }
+
+        public BacNetProperty ReadPropertyRaw(uint deviceId, string objectTypeAndInstance,
+            BacNetEnums.BACNET_PROPERTY_ID propertyId, int timeoutMs)
+        {
+            if (!IsConnected) throw new InvalidOperationException("BACnet/IP bağlantısı yok.");
+            if (timeoutMs < 100) timeoutMs = 2000;
+
             lock (BacNetDevice.Instance.Remote)
             {
-                remote = BacNetDevice.Instance.Remote.Find(d => d.InstanceNumber == deviceId);
+                if (!BacNetDevice.Instance.Remote.Exists(d => d.InstanceNumber == deviceId))
+                    throw new InvalidOperationException("Cihaz keşfedilmedi. Önce Who-Is çalıştırın.");
             }
 
-            if (remote == null)
-            {
-                // Cihaz Remote listesinde yoksa, doğrudan endpoint ile dene
-                throw new InvalidOperationException("Cihaz keşfedilmedi. Önce Who-Is çalıştırın.");
-            }
-
-            BacNetObject obj;
             try
             {
-                obj = new BacNetObject(objectTypeAndInstance);
+                return BacNetDevice.Instance.Services.Confirmed.ReadProperty(
+                    deviceId.ToString(CultureInfo.InvariantCulture) + "." + objectTypeAndInstance,
+                    propertyId, timeoutMs);
             }
             catch (Exception ex)
             {
-                throw new InvalidOperationException("Geçersiz nesne tanımlayıcısı: " + ex.Message);
+                throw new InvalidOperationException("ReadProperty " + objectTypeAndInstance + " / " +
+                    propertyId + " başarısız: " + ex.Message, ex);
             }
+        }
 
-            string result;
-            try
+        public string ReadProperty(uint deviceId, string objectTypeAndInstance,
+            BacNetEnums.BACNET_PROPERTY_ID propertyId, int timeoutMs)
+        {
+            BacNetProperty property = ReadPropertyRaw(deviceId, objectTypeAndInstance, propertyId, timeoutMs);
+            if (property == null || property.Values == null || property.Values.Count == 0)
+                return "(değer yok)";
+
+            StringBuilder sb = new StringBuilder();
+            foreach (object value in property.Values)
             {
-                var property = BacNetDevice.Instance.Services.Confirmed.ReadProperty(
-                    deviceId.ToString() + "." + objectTypeAndInstance, propertyId);
-
-                if (property == null || property.Values == null || property.Values.Count == 0)
-                    return "(yok)";
-
-                System.Text.StringBuilder sb = new System.Text.StringBuilder();
-                foreach (var value in property.Values)
-                {
-                    if (sb.Length > 0) sb.Append(" ");
-                    sb.Append(value != null ? value.ToString() : "null");
-                }
-                result = sb.ToString();
+                if (sb.Length > 0) sb.Append(" ");
+                sb.Append(FormatValue(value));
             }
-            catch (Exception ex)
+            return sb.ToString();
+        }
+
+        public static bool CanWriteProperty(BacNetEnums.BACNET_OBJECT_TYPE objectType,
+            BacNetEnums.BACNET_PROPERTY_ID propertyId)
+        {
+            if (propertyId == BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE)
             {
-                throw new InvalidOperationException("ReadProperty hatası: " + ex.Message);
+                return objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_ANALOG_OUTPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_ANALOG_VALUE ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_BINARY_OUTPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_BINARY_VALUE ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_MULTI_STATE_OUTPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_MULTI_STATE_VALUE;
             }
 
+            if (propertyId == BacNetEnums.BACNET_PROPERTY_ID.PROP_OUT_OF_SERVICE)
+            {
+                return objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_ANALOG_INPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_ANALOG_OUTPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_ANALOG_VALUE ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_BINARY_INPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_BINARY_OUTPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_BINARY_VALUE ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_MULTI_STATE_INPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_MULTI_STATE_OUTPUT ||
+                       objectType == BacNetEnums.BACNET_OBJECT_TYPE.OBJECT_MULTI_STATE_VALUE;
+            }
+
+            return false;
+        }
+
+        public string WriteProperty(uint deviceId, string objectTypeAndInstance,
+            BacNetEnums.BACNET_PROPERTY_ID propertyId, object value, int timeoutMs)
+        {
+            if (!IsConnected) throw new InvalidOperationException("BACnet/IP bağlantısı yok.");
+            BacNetObject obj = new BacNetObject(objectTypeAndInstance);
+            if (!CanWriteProperty(obj.ObjectType, propertyId))
+                throw new InvalidOperationException("Bu nesne türünde bu özellik güvenli yazma listesinde değil.");
+
+            ArrayList values = new ArrayList();
+            values.Add(value);
+            string result = BacNetDevice.Instance.Services.Confirmed.WritePropertySync(
+                deviceId, obj, propertyId, values, timeoutMs);
             return result;
         }
 
-        public void Dispose() { Close(); }
+        public static object CreateWritableValue(object currentValue, string text)
+        {
+            if (currentValue is BacNetReal)
+            {
+                float value;
+                if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+                    !float.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value))
+                    throw new FormatException("Geçerli bir sayısal değer girin.");
+                return new BacNetReal(value);
+            }
+
+            if (currentValue is BacNetUInt)
+            {
+                uint value;
+                if (!uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                    throw new FormatException("0 veya daha büyük tam sayı girin.");
+                return new BacNetUInt(value);
+            }
+
+            if (currentValue is BacNetInt)
+            {
+                int value;
+                if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                    throw new FormatException("Geçerli bir tam sayı girin.");
+                return new BacNetInt(value);
+            }
+
+            if (currentValue is BacNetBool)
+            {
+                string value = (text ?? "").Trim().ToLowerInvariant();
+                if (value == "true" || value == "1" || value == "on" || value == "acik" || value == "açık")
+                    return new BacNetBool { Value = true };
+                if (value == "false" || value == "0" || value == "off" || value == "kapali" || value == "kapalı")
+                    return new BacNetBool { Value = false };
+                throw new FormatException("Boolean değer için True/False veya 1/0 girin.");
+            }
+
+            if (currentValue is BacNetEnumeration)
+            {
+                uint value;
+                if (!uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                    throw new FormatException("Enum değerini sayısal olarak girin.");
+                return new BacNetEnumeration(value);
+            }
+
+            if (currentValue is BacNetString)
+                return new BacNetString(text ?? "");
+
+            throw new InvalidOperationException("Bu BACnet veri tipi için düzenleyici tanımlı değil.");
+        }
+
+        public static string FormatValue(object value)
+        {
+            if (value == null) return "null";
+            BacNetObject bacnetObject = value as BacNetObject;
+            if (bacnetObject != null)
+                return bacnetObject.ObjectType.ToString() + ":" + bacnetObject.ObjectId.ToString(CultureInfo.InvariantCulture);
+            return Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+
+        public void Dispose()
+        {
+            Close();
+        }
     }
 }

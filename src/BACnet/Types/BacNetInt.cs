@@ -32,11 +32,10 @@ namespace ModbusScan.BACnet.Types
 
         public int GetLength()
         {
-            if (Value < 256) return 1;
-            if (Value < 65536) return 2;
-            if (Value < 16777216) return 3;
-            if (Value <= 2147483647) return 4;
-            return 0;
+            if (Value >= -128 && Value <= 127) return 1;
+            if (Value >= -32768 && Value <= 32767) return 2;
+            if (Value >= -8388608 && Value <= 8388607) return 3;
+            return 4;
         }
 
         public byte[] GetBytes()

@@ -39,8 +39,13 @@ namespace ModbusScan.BACnet
             List<byte> bacNetMessage = new List<byte>();
             bacNetMessage.AddRange(_npdu);
             bacNetMessage.AddRange(_apdu);
-            bacNetMessage[3] = (byte)bacNetMessage.Count;
+            if (bacNetMessage.Count > UInt16.MaxValue)
+                throw new InvalidOperationException("BACnet/IP BVLC mesajı 65535 baytı aşıyor.");
+            bacNetMessage[2] = (byte)(bacNetMessage.Count >> 8);
+            bacNetMessage[3] = (byte)(bacNetMessage.Count & 0xFF);
 
+            if (BacNetDevice.Instance.Network == null)
+                throw new InvalidOperationException("BACnet/IP taşıma katmanı bağlı değil.");
             BacNetDevice.Instance.Network.Send(bacNetMessage.ToArray(), endPoint);
         }
     }

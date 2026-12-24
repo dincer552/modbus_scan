@@ -92,6 +92,15 @@ namespace ModbusScan.BACnet.Services.Confirmed
             BacNetTag metaTag = new BacNetTag();
             foreach (var value in ValueList)
             {
+                // BACnet BOOLEAN is encoded in the tag's LVT bits; it has no following payload byte.
+                BacNetBool boolValue = value as BacNetBool;
+                if (boolValue != null)
+                {
+                    metaTag = new BacNetTag { Class = false, Length = (byte)(boolValue.Value ? 1 : 0), Number = 1 };
+                    res.AddRange(metaTag.GetBytes());
+                    continue;
+                }
+
                 int type;
                 byte[] valueBytes = ByteConverter.GetPropertyValueBytes(value, out type);
                 if (type != 0)

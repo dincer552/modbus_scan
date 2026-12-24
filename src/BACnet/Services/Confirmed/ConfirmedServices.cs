@@ -44,56 +44,52 @@ namespace ModbusScan.BACnet.Services.Confirmed
 
         public BacNetProperty ReadProperty(string address, BacNetEnums.BACNET_PROPERTY_ID propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE)
         {
-            string[] addrArray = address.Split('.');
+            return ReadProperty(address, propId, 1000);
+        }
+
+        public BacNetProperty ReadProperty(string address, BacNetEnums.BACNET_PROPERTY_ID propId, int timeOut)
+        {
+            string[] addrArray = (address ?? "").Split('.');
             if (addrArray.Length != 2)
-            {
-                _logger.Warn("Wrong address: " + address);
-                return null;
-            }
+                throw new ArgumentException("BACnet adresi DeviceId.ObjectType:Instance biçiminde olmalı.", "address");
+
+            uint deviceId;
+            if (!uint.TryParse(addrArray[0], out deviceId))
+                throw new ArgumentException("BACnet Device ID geçersiz.", "address");
 
             BacNetRemoteDevice remote = BacNetDevice.Instance.SearchRemote(BacNetRemoteDevice.Get(addrArray[0]));
             if (remote == null)
-            {
-                return null;
-            }
+                throw new InvalidOperationException("BACnet cihazı keşfedilemedi: " + addrArray[0]);
 
-            BacNetObject tmpObj;
-            try
-            {
-                tmpObj = new BacNetObject(addrArray[1]);
-            }
-            catch (Exception ex)
-            {
-                _logger.Warn(ex.Message);
-                return new BacNetProperty
-                                         {
-                                             PropertyId = new BacNetUInt{ Value = (uint)propId},
-                                             Values = new ArrayList {new BacNetString("Error")}
-                                         };
-                //return null;
-            }
-
-            BacNetObject obj = remote.Objects.FirstOrDefault(s => s.ObjectId == tmpObj.ObjectId && s.ObjectType == tmpObj.ObjectType);
+            BacNetObject tmpObj = new BacNetObject(addrArray[1]);
+            BacNetObject obj = remote.Objects.FirstOrDefault(s =>
+                s.ObjectId == tmpObj.ObjectId && s.ObjectType == tmpObj.ObjectType);
             if (obj == null)
             {
                 remote.Objects.Add(tmpObj);
                 obj = tmpObj;
             }
+
             var apdu = new ReadProperty(obj, propId);
-            var npdu = new BacNetIpNpdu {ExpectingReply = true, Destination = remote.BacAddress};
-
+            var npdu = new BacNetIpNpdu { ExpectingReply = true, Destination = remote.BacAddress };
             BacNetDevice.Instance.Waiter = apdu.InvokeId;
-            BacNetDevice.Instance.Services.Execute(npdu, apdu, remote.EndPoint);            
-            ArrayList valueList = WaitForResponce(apdu.InvokeId) as ArrayList;
+            BacNetDevice.Instance.Services.Execute(npdu, apdu, remote.EndPoint);
 
-            BacNetProperty property = obj.Properties.FirstOrDefault(s => s.PropertyId.Value == (uint) propId);
-            if (property != null)
-                property.Values = valueList ?? new ArrayList();
-            else
+            ArrayList valueList = WaitForResponce(apdu.InvokeId, timeOut) as ArrayList;
+            if (valueList == null)
+                throw new InvalidOperationException("BACnet ReadProperty yanıtı geçersiz.");
+            if (valueList.Count == 1 && valueList[0] is BacNetEnums.BACNET_ERROR_CODE)
+                throw new InvalidOperationException("BACnet hata kodu: " + valueList[0].ToString());
+
+            BacNetProperty property = obj.Properties.FirstOrDefault(s => s.PropertyId.Value == (uint)propId);
+            if (property == null)
             {
-                property = new BacNetProperty { PropertyId = new BacNetUInt { Value = (uint)propId }, Values = valueList ?? new ArrayList() };
+                property = new BacNetProperty { PropertyId = new BacNetUInt { Value = (uint)propId }, Values = valueList };
                 obj.Properties.Add(property);
-            }                                      
+            }
+            else
+                property.Values = valueList;
+
             return property;
         }
 
@@ -208,68 +204,115 @@ namespace ModbusScan.BACnet.Services.Confirmed
         public delegate void WritePropertyDelegate(uint deviceId, BacNetObject objectId, string status);
         public void WriteProperty(uint instanceId, BacNetObject bacNetObject, BacNetEnums.BACNET_PROPERTY_ID propertyId, ArrayList valueList, WritePropertyDelegate callBack = null)
         {
+            SendWriteProperty(instanceId, bacNetObject, propertyId, valueList, callBack);
+        }
+
+        public string WritePropertySync(uint instanceId, BacNetObject bacNetObject,
+            BacNetEnums.BACNET_PROPERTY_ID propertyId, ArrayList valueList, int timeoutMs)
+        {
+            if (timeoutMs < 100) timeoutMs = 2000;
+            using (ManualResetEvent completed = new ManualResetEvent(false))
+            {
+                string status = null;
+                int invokeId = SendWriteProperty(instanceId, bacNetObject, propertyId, valueList,
+                    delegate(uint id, BacNetObject obj, string result)
+                    {
+                        status = result;
+                        completed.Set();
+                    });
+
+                if (!completed.WaitOne(timeoutMs))
+                {
+                    lock (_writePropertyPool)
+                        _writePropertyPool.Remove(invokeId);
+                    throw new TimeoutException("BACnet WriteProperty yanıtı " + timeoutMs + " ms içinde gelmedi.");
+                }
+
+                if (!String.Equals(status, "Ok", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("BACnet WriteProperty reddedildi: " + (status ?? "Bilinmeyen yanıt"));
+                return status;
+            }
+        }
+
+        private int SendWriteProperty(uint instanceId, BacNetObject bacNetObject,
+            BacNetEnums.BACNET_PROPERTY_ID propertyId, ArrayList valueList, WritePropertyDelegate callBack)
+        {
             var apdu = new WriteProperty(bacNetObject, propertyId, valueList);
             apdu.InstanceId = instanceId;
-            apdu.CallBack = callBack;         
-            var npdu = new BacNetIpNpdu();
-            npdu.ExpectingReply = true;
+            apdu.CallBack = callBack;
+            var npdu = new BacNetIpNpdu { ExpectingReply = true };
             IPEndPoint endPoint = null;
-            foreach (BacNetRemoteDevice remoteDevice in BacNetDevice.Instance.Remote)
+
+            lock (BacNetDevice.Instance.Remote)
             {
-                if (remoteDevice.InstanceNumber == instanceId)
+                BacNetRemoteDevice remote = BacNetDevice.Instance.Remote.FirstOrDefault(d => d.InstanceNumber == instanceId);
+                if (remote != null)
                 {
-                    npdu.Destination = remoteDevice.BacAddress;
-                    endPoint = remoteDevice.EndPoint;
+                    npdu.Destination = remote.BacAddress;
+                    endPoint = remote.EndPoint;
                 }
             }
+            if (endPoint == null)
+                throw new InvalidOperationException("BACnet cihazı keşfedilemedi; yazma isteği gönderilmedi.");
 
             lock (_writePropertyPool)
             {
                 if (_writePropertyPool.ContainsKey(apdu.InvokeId))
                 {
-                    _writePropertyPool[apdu.InvokeId].CallBack(_writePropertyPool[apdu.InvokeId].InstanceId, null, null);
+                    WriteProperty previous = _writePropertyPool[apdu.InvokeId];
                     _writePropertyPool.Remove(apdu.InvokeId);
+                    if (previous.CallBack != null)
+                        previous.CallBack(previous.InstanceId, previous.ObjectId, "Invoke ID yeniden kullanıldı.");
                 }
                 _writePropertyPool.Add(apdu.InvokeId, apdu);
             }
 
-            BacNetDevice.Instance.Services.Execute(npdu, apdu, endPoint);
+            try
+            {
+                BacNetDevice.Instance.Services.Execute(npdu, apdu, endPoint);
+            }
+            catch
+            {
+                lock (_writePropertyPool) _writePropertyPool.Remove(apdu.InvokeId);
+                throw;
+            }
+            return apdu.InvokeId;
         }
 
         public void WritePropertyCallBack(int invokeID, string status)
         {
+            WriteProperty pending = null;
             lock (_writePropertyPool)
             {
                 if (_writePropertyPool.ContainsKey(invokeID))
                 {
-                    if (_writePropertyPool[invokeID].CallBack != null)
-                        _writePropertyPool[invokeID].CallBack(_writePropertyPool[invokeID].InstanceId, _writePropertyPool[invokeID].ObjectId, status);
+                    pending = _writePropertyPool[invokeID];
                     _writePropertyPool.Remove(invokeID);
                 }
             }
+            if (pending != null && pending.CallBack != null)
+                pending.CallBack(pending.InstanceId, pending.ObjectId, status);
         }
 
         public object WaitForResponce(int invokeId, int timeOut = 1000)
-        {            
-            BacNetDevice.Instance.Waiter = invokeId;
-            int sleep = 5, time = 0;
-            while (BacNetDevice.Instance.Waiter is int)
+        {
+            if (timeOut < 1) timeOut = 1000;
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeOut);
+            while (true)
             {
-                try
+                object current = BacNetDevice.Instance.Waiter;
+                if (!(current is int))
+                    return current;
+                if (Convert.ToInt32(current) != invokeId)
+                    return current;
+                if (DateTime.UtcNow >= deadline)
                 {
-                    if (invokeId == Convert.ToInt32(BacNetDevice.Instance.Waiter))
-                    {
-                        Thread.Sleep(sleep);
-                        time += sleep;
-                        if (time >= timeOut) break;
-                    }
+                    if (Object.Equals(BacNetDevice.Instance.Waiter, invokeId))
+                        BacNetDevice.Instance.Waiter = null;
+                    throw new TimeoutException("BACnet yanıtı " + timeOut + " ms içinde gelmedi.");
                 }
-                catch
-                {
-                    break;
-                }                
+                Thread.Sleep(5);
             }
-            return BacNetDevice.Instance.Waiter;           
         }
 
         public BacNetObject CreateObject(uint instanceId, BacNetObject bacNetObject) 

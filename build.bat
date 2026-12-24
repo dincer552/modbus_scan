@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-set VERSION=0.34.0
+set VERSION=0.35.0
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 if not exist "%CSC%" set CSC=C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe
 if not exist "%CSC%" (
@@ -27,7 +27,7 @@ echo [1/3] ModbusScan.exe derleniyor...
   /reference:ExternalLibs\NLog.dll ^
   /out:dist\ModbusScan.exe ^
   src\ModbusTcp.cs src\ModbusRtu.cs src\Updater.cs src\WriteDialog.cs src\MainForm.cs src\Program.cs ^
-  src\BacNetIpClient.cs src\BacNetNodeDialog.cs src\CommissioningRecord.cs ^
+  src\BacNetIpClient.cs src\BacNetNodeDialog.cs src\BacNetConnectionDialog.cs src\BacNetDeviceBrowserForm.cs src\BacNetObjectPropertiesForm.cs src\CommissioningRecord.cs ^
   src\BACnet\BacNetDevice.cs src\BACnet\BacNetEnums.cs src\BACnet\BacNetListener.cs src\BACnet\BacNetResponse.cs src\BACnet\BacNetServices.cs src\BACnet\ByteConverter.cs ^
   src\BACnet\Network\BacNetIpNetwork.cs src\BACnet\Network\IBacNetNetwork.cs ^
   src\BACnet\NPDU\BacNetIpNpdu.cs src\BACnet\NPDU\IBacNetNpdu.cs ^

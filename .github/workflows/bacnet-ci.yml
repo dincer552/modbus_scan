@@ -1,0 +1,28 @@
+name: bacnet-ci
+
+on:
+  push:
+    branches:
+      - feature/bacnet-ip-workflow
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build WinForms application and tools
+        shell: cmd
+        run: build.bat
+
+      - name: Run Modbus protocol self-tests
+        shell: cmd
+        run: dist\SelfTest.exe
