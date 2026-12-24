@@ -429,14 +429,19 @@ namespace ModbusScan
             ThreadPool.QueueUserWorkItem(delegate
             {
                 Exception error = null;
+                Exception readBackError = null;
                 string status = null;
                 object readBack = null;
                 try
                 {
                     status = _client.WriteProperty(_deviceId, _objectId, _propertyId, value, _timeoutMs);
-                    BacNetProperty property = _client.ReadPropertyRaw(_deviceId, _objectId, _propertyId, _timeoutMs);
-                    if (property != null && property.Values != null && property.Values.Count > 0)
-                        readBack = property.Values[0];
+                    try
+                    {
+                        BacNetProperty property = _client.ReadPropertyRaw(_deviceId, _objectId, _propertyId, _timeoutMs);
+                        if (property != null && property.Values != null && property.Values.Count > 0)
+                            readBack = property.Values[0];
+                    }
+                    catch (Exception ex) { readBackError = ex; }
                 }
                 catch (Exception ex) { error = ex; }
 
@@ -446,14 +451,21 @@ namespace ModbusScan
                     _refresh.Enabled = true;
                     if (error != null)
                     {
-                        _status.Text = "Yazma başarısız: " + error.Message;
+                        _status.Text = "WriteProperty başarısız: " + error.Message;
                         _status.ForeColor = Color.Firebrick;
+                    }
+                    else if (readBack == null)
+                    {
+                        _status.Text = "WriteProperty kabul edildi (" + status +
+                            "), ancak geri okuma doğrulanamadı" +
+                            (readBackError == null ? "." : ": " + readBackError.Message);
+                        _status.ForeColor = Color.DarkOrange;
                     }
                     else
                     {
                         _currentValue = readBack;
                         _txtValue.Text = BacNetIpClient.FormatValue(readBack);
-                        _write.Enabled = _writable && readBack != null;
+                        _write.Enabled = _writable;
                         _status.Text = "Yazma onaylandı (" + status + "), geri okuma yapıldı.";
                         _status.ForeColor = Color.DarkGreen;
                         DialogResult = DialogResult.OK;
