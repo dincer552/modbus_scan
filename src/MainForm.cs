@@ -28,6 +28,7 @@ namespace ModbusScan
         private TextBox txtBacnetSubnet, txtBacnetObject;
         private CheckBox chkConvention;
         private Button btnConnect, btnDisconnect, btnRead, btnClear;
+        private Button btnBacnetNode;
 
         // BACnet IP okuma kontrolleri
         private Label lblBacnetObjectType, lblBacnetObjectInstance, lblBacnetProperty;
@@ -349,6 +350,14 @@ namespace ModbusScan
             gbConnection.Controls.Add(txtBacnetSubnet);
             gbConnection.Controls.Add(lblBacnetObject);
             gbConnection.Controls.Add(txtBacnetObject);
+
+            // BACnet Node diyalogunu açan buton
+            btnBacnetNode = new Button();
+            btnBacnetNode.Text = "BACnet Node";
+            btnBacnetNode.SetBounds(340, 23, 80, 25);
+            btnBacnetNode.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnBacnetNode.Click += OnBacnetNode;
+            gbConnection.Controls.Add(btnBacnetNode);
 
             btnConnect = new Button();
             btnConnect.Text = "Bağlan";
@@ -1738,6 +1747,21 @@ namespace ModbusScan
 
             lblSummary.Text = "1 kayıt · " + ms + " ms · çift tık: yaz · Tanım'a Ctrl+V, Delete: temizle";
             lblSummary.ForeColor = Color.DimGray;
+        }
+
+        private void OnBacnetNode(object sender, EventArgs e)
+        {
+            using (var dialog = new BacNetNodeDialog())
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    lblSummary.Text = "BACnet Node: ID=" + dialog.DeviceId +
+                                      " IP=" + dialog.IpAddress +
+                                      " Port=" + dialog.UdpPort;
+                    Log("BACnet Node yapılandırıldı: ID=" + dialog.DeviceId +
+                        " IP=" + dialog.IpAddress + " Port=" + dialog.UdpPort);
+                }
+            }
         }
 
         private void OnBacnetWhoIs(object sender, EventArgs e)
