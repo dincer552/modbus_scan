@@ -478,7 +478,7 @@ namespace ModbusScan
             _readObjectsButton.Enabled = false;
             _readValuesButton.Enabled = false;
             _openButton.Enabled = false;
-            _cancelButton.Enabled = true;
+            _cancelButton.Enabled = message.StartsWith("Who-Is", StringComparison.Ordinal);
             _status.Text = message;
             _status.ForeColor = Color.RoyalBlue;
 
