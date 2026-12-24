@@ -35,6 +35,23 @@ namespace ModbusScan
         private TextBox txtBacnetObjectInstance;
         private ComboBox cmbBacnetProperty;
         private Button btnBacnetWhoIs;
+
+        // BACnet IP cihaz listesi (manuel ekleme)
+        private sealed class BacNetDeviceEntry
+        {
+            public string Name;
+            public string Ip;
+            public uint DeviceId;
+            public string ObjectType;
+            public uint ObjectInstance;
+            public string PropertyName;
+        }
+        private readonly List<BacNetDeviceEntry> _bacnetDevices = new List<BacNetDeviceEntry>();
+        private DataGridView bacnetDeviceGrid;
+        private GroupBox gbBacnetDevices;
+        private Label lblBacnetDeviceName, lblBacnetDeviceIp, lblBacnetDeviceId, lblBacnetDeviceObjType, lblBacnetDeviceObjInst, lblBacnetDeviceProp;
+        private Button btnBacnetDeviceAdd, btnBacnetDeviceEdit, btnBacnetDeviceDelete, btnBacnetDeviceRead;
+        private TextBox txtBacnetDeviceName, txtBacnetDeviceIp, txtBacnetDeviceId, txtBacnetDeviceObjType, txtBacnetDeviceObjInst, txtBacnetDeviceProp;
         private Label lblStatus, lblSummary;
         private Label lblScanLive;
         private Label lblUpdate;
@@ -463,6 +480,90 @@ namespace ModbusScan
             btnBacnetWhoIs.SetBounds(390, 77, 70, 25);
             btnBacnetWhoIs.Click += OnBacnetWhoIs;
             gbRead.Controls.Add(btnBacnetWhoIs);
+
+            // BACnet IP cihaz listesi paneli (manuel cihaz ekleme)
+            gbBacnetDevices = new GroupBox();
+            gbBacnetDevices.Text = "BACnet Cihazları";
+            gbBacnetDevices.SetBounds(8, 110, 484, 100);
+            gbBacnetDevices.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            gbBacnetDevices.Visible = false;
+
+            bacnetDeviceGrid = new DataGridView();
+            bacnetDeviceGrid.SetBounds(10, 20, 300, 60);
+            bacnetDeviceGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            bacnetDeviceGrid.AllowUserToAddRows = false;
+            bacnetDeviceGrid.AllowUserToDeleteRows = false;
+            bacnetDeviceGrid.RowHeadersVisible = false;
+            bacnetDeviceGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            bacnetDeviceGrid.MultiSelect = false;
+            bacnetDeviceGrid.ReadOnly = true;
+            bacnetDeviceGrid.BackgroundColor = Color.White;
+            bacnetDeviceGrid.BorderStyle = BorderStyle.Fixed3D;
+            bacnetDeviceGrid.Font = new Font("Consolas", 8.5f);
+            bacnetDeviceGrid.Columns.Add(NewColumn("bdevName", "Ad", 80, DataGridViewAutoSizeColumnMode.None, true));
+            bacnetDeviceGrid.Columns.Add(NewColumn("bdevIp", "IP", 100, DataGridViewAutoSizeColumnMode.None, true));
+            bacnetDeviceGrid.Columns.Add(NewColumn("bdevId", "Cihaz ID", 60, DataGridViewAutoSizeColumnMode.None, true));
+            bacnetDeviceGrid.Columns.Add(NewColumn("bdevObj", "Nesne", 60, DataGridViewAutoSizeColumnMode.None, true));
+            gbBacnetDevices.Controls.Add(bacnetDeviceGrid);
+
+            // Cihaz ekleme/düzenleme alanları
+            int yy = 85;
+            lblBacnetDeviceName = MakeLabel("Ad", 10, yy + 2);
+            txtBacnetDeviceName = MakeTextBox("", 35, yy, 70);
+            gbBacnetDevices.Controls.Add(lblBacnetDeviceName);
+            gbBacnetDevices.Controls.Add(txtBacnetDeviceName);
+
+            lblBacnetDeviceIp = MakeLabel("IP", 110, yy + 2);
+            txtBacnetDeviceIp = MakeTextBox("192.168.1.100", 130, yy, 80);
+            gbBacnetDevices.Controls.Add(lblBacnetDeviceIp);
+            gbBacnetDevices.Controls.Add(txtBacnetDeviceIp);
+
+            lblBacnetDeviceId = MakeLabel("Cihaz ID", 215, yy + 2);
+            txtBacnetDeviceId = MakeTextBox("1", 255, yy, 40);
+            gbBacnetDevices.Controls.Add(lblBacnetDeviceId);
+            gbBacnetDevices.Controls.Add(txtBacnetDeviceId);
+
+            lblBacnetDeviceObjType = MakeLabel("Nesne Türü", 300, yy + 2);
+            txtBacnetDeviceObjType = MakeTextBox("AI", 355, yy, 40);
+            gbBacnetDevices.Controls.Add(lblBacnetDeviceObjType);
+            gbBacnetDevices.Controls.Add(txtBacnetDeviceObjType);
+
+            lblBacnetDeviceObjInst = MakeLabel("No", 400, yy + 2);
+            txtBacnetDeviceObjInst = MakeTextBox("1", 415, yy, 30);
+            gbBacnetDevices.Controls.Add(lblBacnetDeviceObjInst);
+            gbBacnetDevices.Controls.Add(txtBacnetDeviceObjInst);
+
+            lblBacnetDeviceProp = MakeLabel("Özellik", 450, yy + 2);
+            txtBacnetDeviceProp = MakeTextBox("Present Value", 485, yy, 60);
+            gbBacnetDevices.Controls.Add(lblBacnetDeviceProp);
+            gbBacnetDevices.Controls.Add(txtBacnetDeviceProp);
+
+            // Butonlar
+            btnBacnetDeviceAdd = new Button();
+            btnBacnetDeviceAdd.Text = "Ekle";
+            btnBacnetDeviceAdd.SetBounds(10, yy + 30, 55, 25);
+            btnBacnetDeviceAdd.Click += OnBacnetDeviceAdd;
+            gbBacnetDevices.Controls.Add(btnBacnetDeviceAdd);
+
+            btnBacnetDeviceEdit = new Button();
+            btnBacnetDeviceEdit.Text = "Düzenle";
+            btnBacnetDeviceEdit.SetBounds(70, yy + 30, 60, 25);
+            btnBacnetDeviceEdit.Click += OnBacnetDeviceEdit;
+            gbBacnetDevices.Controls.Add(btnBacnetDeviceEdit);
+
+            btnBacnetDeviceDelete = new Button();
+            btnBacnetDeviceDelete.Text = "Sil";
+            btnBacnetDeviceDelete.SetBounds(135, yy + 30, 50, 25);
+            btnBacnetDeviceDelete.Click += OnBacnetDeviceDelete;
+            gbBacnetDevices.Controls.Add(btnBacnetDeviceDelete);
+
+            btnBacnetDeviceRead = new Button();
+            btnBacnetDeviceRead.Text = "Oku";
+            btnBacnetDeviceRead.SetBounds(190, yy + 30, 55, 25);
+            btnBacnetDeviceRead.Click += OnBacnetDeviceRead;
+            gbBacnetDevices.Controls.Add(btnBacnetDeviceRead);
+
+            gbRead.Controls.Add(gbBacnetDevices);
 
             lblSummary = new Label();
             lblSummary.SetBounds(10, 80, 462, 16);
@@ -1198,6 +1299,9 @@ namespace ModbusScan
             lblBacnetObject.Visible = bacnet;
             txtBacnetObject.Visible = bacnet;
 
+            if (gbBacnetDevices != null)
+                gbBacnetDevices.Visible = bacnet;
+
             if (rtu)
             {
                 // Seri alanlar tek satıra sığsın diye Bağlan/Kes başlık satırına çıkar.
@@ -1698,6 +1802,148 @@ namespace ModbusScan
             }
 
             grid.ResumeLayout();
+        }
+
+        private void RefreshBacnetDeviceGrid()
+        {
+            bacnetDeviceGrid.Rows.Clear();
+            for (int i = 0; i < _bacnetDevices.Count; i++)
+            {
+                var d = _bacnetDevices[i];
+                bacnetDeviceGrid.Rows.Add(new object[] {
+                    d.Name,
+                    d.Ip,
+                    d.DeviceId.ToString(),
+                    d.ObjectType + ":" + d.ObjectInstance
+                });
+            }
+        }
+
+        private void OnBacnetDeviceAdd(object sender, EventArgs e)
+        {
+            string name = txtBacnetDeviceName.Text.Trim();
+            string ip = txtBacnetDeviceIp.Text.Trim();
+            string idText = txtBacnetDeviceId.Text.Trim();
+            string objType = txtBacnetDeviceObjType.Text.Trim();
+            string objInstText = txtBacnetDeviceObjInst.Text.Trim();
+            string prop = txtBacnetDeviceProp.Text.Trim();
+
+            if (name.Length == 0) { lblSummary.Text = "Cihaz adı girin."; return; }
+            if (ip.Length == 0) { lblSummary.Text = "IP adresi girin."; return; }
+            uint deviceId;
+            if (!uint.TryParse(idText, out deviceId)) { lblSummary.Text = "Geçersiz cihaz ID."; return; }
+            uint objInst;
+            if (!uint.TryParse(objInstText, out objInst)) { lblSummary.Text = "Geçersiz nesne numarası."; return; }
+
+            _bacnetDevices.Add(new BacNetDeviceEntry
+            {
+                Name = name,
+                Ip = ip,
+                DeviceId = deviceId,
+                ObjectType = objType,
+                ObjectInstance = objInst,
+                PropertyName = prop
+            });
+            RefreshBacnetDeviceGrid();
+            Log("BACnet cihaz eklendi: " + name + " (" + ip + ")");
+        }
+
+        private void OnBacnetDeviceEdit(object sender, EventArgs e)
+        {
+            if (bacnetDeviceGrid.CurrentCell == null || bacnetDeviceGrid.CurrentCell.RowIndex < 0) return;
+            int idx = bacnetDeviceGrid.CurrentCell.RowIndex;
+            if (idx < 0 || idx >= _bacnetDevices.Count) return;
+
+            var d = _bacnetDevices[idx];
+            d.Name = txtBacnetDeviceName.Text.Trim();
+            d.Ip = txtBacnetDeviceIp.Text.Trim();
+            uint deviceId;
+            if (uint.TryParse(txtBacnetDeviceId.Text.Trim(), out deviceId)) d.DeviceId = deviceId;
+            d.ObjectType = txtBacnetDeviceObjType.Text.Trim();
+            uint objInst;
+            if (uint.TryParse(txtBacnetDeviceObjInst.Text.Trim(), out objInst)) d.ObjectInstance = objInst;
+            d.PropertyName = txtBacnetDeviceProp.Text.Trim();
+
+            RefreshBacnetDeviceGrid();
+            Log("BACnet cihaz düzenlendi: " + d.Name);
+        }
+
+        private void OnBacnetDeviceDelete(object sender, EventArgs e)
+        {
+            if (bacnetDeviceGrid.CurrentCell == null || bacnetDeviceGrid.CurrentCell.RowIndex < 0) return;
+            int idx = bacnetDeviceGrid.CurrentCell.RowIndex;
+            if (idx < 0 || idx >= _bacnetDevices.Count) return;
+
+            string name = _bacnetDevices[idx].Name;
+            _bacnetDevices.RemoveAt(idx);
+            RefreshBacnetDeviceGrid();
+            Log("BACnet cihaz silindi: " + name);
+        }
+
+        private void OnBacnetDeviceRead(object sender, EventArgs e)
+        {
+            if (!_bacnet.IsConnected)
+            {
+                lblSummary.Text = "Önce Bağlan butonuyla BACnet IP bağlantısı kurun.";
+                return;
+            }
+
+            BacNetDeviceEntry selected = null;
+            if (bacnetDeviceGrid.CurrentCell != null && bacnetDeviceGrid.CurrentCell.RowIndex >= 0)
+            {
+                int idx = bacnetDeviceGrid.CurrentCell.RowIndex;
+                if (idx >= 0 && idx < _bacnetDevices.Count) selected = _bacnetDevices[idx];
+            }
+
+            if (selected == null)
+            {
+                // Formdan al
+                string name = txtBacnetDeviceName.Text.Trim();
+                string ip = txtBacnetDeviceIp.Text.Trim();
+                uint deviceId = 1;
+                uint objInst = 1;
+                string objType = "AI";
+                string prop = "Present Value";
+                if (!uint.TryParse(txtBacnetDeviceId.Text.Trim(), out deviceId)) deviceId = 1;
+                if (!uint.TryParse(txtBacnetDeviceObjInst.Text.Trim(), out objInst)) objInst = 1;
+                if (objType.Length == 0) objType = "AI";
+                if (prop.Length == 0) prop = "Present Value";
+                selected = new BacNetDeviceEntry { Name = name, Ip = ip, DeviceId = deviceId, ObjectType = objType, ObjectInstance = objInst, PropertyName = prop };
+            }
+
+            int timeoutMs;
+            if (!int.TryParse(txtTimeout.Text.Trim(), out timeoutMs) || timeoutMs < 100) timeoutMs = 2000;
+
+            BacNetEnums.BACNET_PROPERTY_ID propId;
+            switch (selected.PropertyName)
+            {
+                case "Object Name": propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_OBJECT_NAME; break;
+                case "Status Flags": propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_STATUS_FLAGS; break;
+                case "Event State": propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_EVENT_STATE; break;
+                case "Reliability": propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_RELIABILITY; break;
+                case "Out Of Service": propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_OUT_OF_SERVICE; break;
+                case "Units": propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_UNITS; break;
+                default: propId = BacNetEnums.BACNET_PROPERTY_ID.PROP_PRESENT_VALUE; break;
+            }
+
+            string objectId = selected.ObjectType + ":" + selected.ObjectInstance;
+
+            DateTime start = DateTime.Now;
+            try
+            {
+                string value = _bacnet.ReadProperty(selected.DeviceId, objectId, propId, timeoutMs);
+                int ms = (int)(DateTime.Now - start).TotalMilliseconds;
+
+                ShowBacnetRead((byte)selected.DeviceId, objectId, selected.PropertyName, value, ms);
+                Log("BACNET OKUMA (cihaz listesi) " + selected.Name + " DevID=" + selected.DeviceId + " " + objectId + " " + selected.PropertyName +
+                    " → " + value + " (" + ms + " ms)");
+            }
+            catch (Exception ex)
+            {
+                lblSummary.Text = "Hata: " + ShortMessage(ex);
+                lblSummary.ForeColor = Color.Firebrick;
+                Log("BACNET OKUMA HATA (cihaz listesi): " + ex.Message);
+            }
         }
 
         /// <summary>Parçalı okuma ilerlemesini durum satırında gösterir; büyük okumalarda pencere donmuş görünmesin.</summary>
