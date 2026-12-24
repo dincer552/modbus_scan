@@ -172,15 +172,16 @@ Denetim `api.github.com` yerine `https://github.com/dincer552/modbus_scan/releas
 
 ## BACnet/IP kullanımı
 
-BACnet/IP, Modbus TCP ve RS485 ekranlarını sıkıştırmamak için üç ayrı pencereye ayrılmıştır:
+BACnet/IP akışı Modbus TCP/RS485 kontrollerinden ayrı pencerelerde yürür. Bağlantı, cihaz keşfi, nesne özellikleri ve tekil değer düzenleme ekranları ortak koyu temayı ve aşama göstergesini kullanır.
 
-1. **Bağlantı ayarları:** BACnet'e bağlı yerel IPv4 ağ kartı, alt ağ maskesi, UDP portu (varsayılan 47808) ve yanıt zaman aşımı seçilir.
-2. **Cihaz ve nesne listesi:** Who-Is / I-Am ile cihazlar bulunur. Bir cihaz seçildiğinde Device nesnesinin Object_List özelliği okunur ve cihazdaki BACnet nesneleri listelenir.
-3. **Nesne özellikleri ve değer:** Bir nesne açıldığında Object Name, Description, Present Value, Out Of Service, Status Flags, Event State, Reliability, Units ve desteklenen diğer yaygın özellikler tek tek okunur. Her özellik ayrı bir değer penceresinde görüntülenir.
+1. **Bağlantı ayarları:** Yerel IPv4 ağ kartı, alt ağ maskesi, UDP portu (varsayılan 47808) ve yanıt zaman aşımı seçilir.
+2. **Cihaz tarama:** Who-Is / I-Am ile cihazlar bulunur. Tarama başlangıç/bitiş Device ID ve süre ayarları alır; tarama durdurulabilir. Device ID alanı BACnet'in 22-bit 0..4.194.303 aralığını destekler.
+3. **Nesne listesi:** Seçilen cihazın Object_List özelliği okunur. Nesneler kimlik veya tür ile aranabilir/filtrelenebilir. "Görünen değerleri oku" seçeneği filtrelenmiş noktaların Present Value değerlerini sırayla okur; işlem durdurulabilir.
+4. **Özellik ve değer:** Object Name, Description, Present Value, Out Of Service, Status Flags, Event State, Reliability, Units ve desteklenen diğer yaygın özellikler listelenir. Bir özellik açılarak ayrı pencerede okunabilir veya izin varsa düzenlenebilir.
 
-**Yazma güvenliği:** Bu sürümde Present Value yalnızca Analog/Binary/Multi-state Output ve Value nesnelerinde; Out Of Service ise desteklenen Analog/Binary/Multi-state nesnelerinde düzenlemeye açılır. Diğer özellikler salt okunur görünür. Yazma öncesi onay istenir, BACnet WriteProperty Priority 10 ile gönderilir ve ardından değer tekrar okunur. Cihazın kendi yazma kısıtları her zaman geçerlidir.
+**Yazma güvenliği:** Present Value yalnızca Analog/Binary/Multi-state Output ve Value nesnelerinde; Out Of Service ise desteklenen Analog/Binary/Multi-state nesnelerinde düzenlemeye açılır. Diğer özellikler salt okunur görünür. Yazma öncesi onay istenir, BACnet WriteProperty Priority 10 ile gönderilir ve ardından değer tekrar okunur. Cihazın kendi yazma kısıtları her zaman geçerlidir.
 
-**Ağ sınırı:** Şu an yerel alt ağ BACnet/IP yayın keşfi desteklenir. Farklı IP alt ağları üzerinden keşif için BBMD / Foreign Device Registration henüz desteklenmez. BACnet MS/TP bu BACnet/IP akışının parçası değildir.
+**Ağ sınırı:** Şu an yerel alt ağ BACnet/IP yayın keşfi desteklenir. Farklı IP alt ağları için BBMD / Foreign Device Registration ve BACnet MS/TP henüz bu akışa dahil değildir. Gerçek cihaz üzerinde keşif, property okuma ve yazma doğrulaması ayrıca yapılmalıdır.
 
 ---
 
