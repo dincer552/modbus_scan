@@ -107,25 +107,40 @@ namespace ModbusScan
             _description = "";
         }
 
+        public static void ValidateWhoIsRange(uint lowLimit, uint highLimit)
+        {
+            const uint maximumInstance = 4194303; // BACnet Device Object instance: 22-bit value.
+            if (lowLimit > maximumInstance || highLimit > maximumInstance || lowLimit > highLimit)
+                throw new ArgumentOutOfRangeException("lowLimit", "Device ID aralığı 0..4194303 olmalı ve başlangıç bitişi aşmamalı.");
+        }
+
         public List<BacNetRemoteDeviceInfo> WhoIs(int timeoutMs)
+        {
+            return WhoIs(timeoutMs, 0, 4194303, null);
+        }
+
+        public List<BacNetRemoteDeviceInfo> WhoIs(int timeoutMs, uint lowLimit, uint highLimit,
+            Func<bool> cancellationRequested)
         {
             if (!IsConnected) throw new InvalidOperationException("Önce BACnet/IP bağlantısı kurun.");
             if (timeoutMs < 100) timeoutMs = 3000;
+            ValidateWhoIsRange(lowLimit, highLimit);
 
             DiscoveredDevices.Clear();
             lock (BacNetDevice.Instance.Remote)
                 BacNetDevice.Instance.Remote.Clear();
 
-            BacNetDevice.Instance.Services.Unconfirmed.WhoIs(0, 65535, timeoutMs);
+            BacNetDevice.Instance.Services.Unconfirmed.WhoIs(lowLimit, highLimit, timeoutMs);
 
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-            do
+            while (true)
             {
                 lock (BacNetDevice.Instance.Remote)
                 {
                     foreach (BacNetRemoteDevice dev in BacNetDevice.Instance.Remote)
                     {
-                        if (DiscoveredDevices.Exists(d => d.InstanceNumber == dev.InstanceNumber))
+                        if (dev.InstanceNumber < lowLimit || dev.InstanceNumber > highLimit ||
+                            DiscoveredDevices.Exists(d => d.InstanceNumber == dev.InstanceNumber))
                             continue;
 
                         DiscoveredDevices.Add(new BacNetRemoteDeviceInfo
@@ -139,10 +154,10 @@ namespace ModbusScan
                     }
                 }
 
+                if (cancellationRequested != null && cancellationRequested()) break;
                 if (DateTime.UtcNow >= deadline) break;
                 Thread.Sleep(20);
             }
-            while (true);
 
             return new List<BacNetRemoteDeviceInfo>(DiscoveredDevices);
         }
