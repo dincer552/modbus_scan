@@ -94,7 +94,7 @@ namespace ModbusScan.BACnet.Services.Confirmed
             //Object ID
             foreach (BacNetObject obj in ObjectList)
             {
-                BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 2 };
+                BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 0 };
                 res.AddRange(objectTag.GetBytes());
                 res.AddRange(obj.GetObjectBytes());
                 BacNetTag openingTag = new BacNetTag{Class = true, Length = 6, Number = 1};

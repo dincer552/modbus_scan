@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-set VERSION=0.39.0
+set VERSION=0.39.1
 
 rem Uygulama basligindaki ve updater'in karsilastirdigi assembly surumunu release surumuyle eslestir.
 findstr /C:"AssemblyVersion" src\Program.cs | find "%VERSION%" >nul

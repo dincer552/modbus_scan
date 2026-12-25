@@ -65,8 +65,9 @@ namespace ModbusScan.BACnet.Services.Confirmed
             res.Add((byte)InvokeId);
             res.Add((byte)BacNetEnums.BACNET_CONFIRMED_SERVICE.SERVICE_CONFIRMED_READ_PROPERTY);
 
-            //Object ID
-            BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 2 };
+            //Object ID — ReadProperty-Request objectIdentifier is context tag [0]
+            //(ASHRAE 135; confirmed by Yabe and bacnet-stack, devices drop tag 2)
+            BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 0 };
             res.AddRange(objectTag.GetBytes());
             res.AddRange(ObjectId.GetObjectBytes());
 
@@ -77,7 +78,7 @@ namespace ModbusScan.BACnet.Services.Confirmed
 
             if(ArrayIndex!=null)
             {
-                BacNetTag arrayIndexTag = new BacNetTag {Class = true, Length = (byte)ArrayIndex.GetLength(), Number = 3 };
+                BacNetTag arrayIndexTag = new BacNetTag {Class = true, Length = (byte)ArrayIndex.GetLength(), Number = 2 };
                 res.AddRange(arrayIndexTag.GetBytes());
                 res.AddRange(ArrayIndex.GetBytes());
             }

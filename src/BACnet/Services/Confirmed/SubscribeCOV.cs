@@ -30,7 +30,7 @@ namespace ModbusScan.BACnet.Services.Confirmed
             ArrayList res = new ArrayList();
 
             res.Add((byte)((byte)BacNetEnums.BACNET_PDU_TYPE.PDU_TYPE_CONFIRMED_SERVICE_REQUEST));
-            res.Add((byte)84);
+            res.Add((byte)5);
 
             res.Add((byte)InvokeId);
             res.Add((byte)BacNetEnums.BACNET_CONFIRMED_SERVICE.SERVICE_CONFIRMED_SUBSCRIBE_COV);

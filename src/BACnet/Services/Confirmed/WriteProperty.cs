@@ -68,8 +68,8 @@ namespace ModbusScan.BACnet.Services.Confirmed
             res.Add((byte)InvokeId);
             res.Add((byte)BacNetEnums.BACNET_CONFIRMED_SERVICE.SERVICE_CONFIRMED_WRITE_PROPERTY);
 
-            //Object ID
-            BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 2 };
+            //Object ID — WriteProperty-Request objectIdentifier is context tag [0]
+            BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 0 };
             res.AddRange(objectTag.GetBytes());
             res.AddRange(ObjectId.GetObjectBytes());
 
@@ -80,13 +80,13 @@ namespace ModbusScan.BACnet.Services.Confirmed
 
             if (ArrayIndex != null)
             {
-                BacNetTag arrayIndexTag = new BacNetTag { Class = true, Length = (byte)ArrayIndex.GetLength(), Number = 3 };
+                BacNetTag arrayIndexTag = new BacNetTag { Class = true, Length = (byte)ArrayIndex.GetLength(), Number = 2 };
                 res.AddRange(arrayIndexTag.GetBytes());
                 res.AddRange(ArrayIndex.GetBytes());
             }
 
-            //Opening Tag
-            BacNetTag openingTag = new BacNetTag { Class = true, Length = 6, Number = 4 };
+            //Opening Tag — propertyValue is context tag [3]
+            BacNetTag openingTag = new BacNetTag { Class = true, Length = 6, Number = 3 };
             res.AddRange(openingTag.GetBytes());
 
             BacNetTag metaTag = new BacNetTag();
@@ -112,7 +112,7 @@ namespace ModbusScan.BACnet.Services.Confirmed
             }
 
             //Closing Tag
-            BacNetTag closingTag = new BacNetTag { Class = true, Length = 7, Number = 4 };
+            BacNetTag closingTag = new BacNetTag { Class = true, Length = 7, Number = 3 };
             res.AddRange(closingTag.GetBytes());
 
             BacNetTag priorityTag = new BacNetTag {Class = true, Number = 5, Length = 1};

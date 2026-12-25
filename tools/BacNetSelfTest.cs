@@ -78,8 +78,8 @@ namespace ModbusScan
                 "TRUE application BOOLEAN tag LVT=1");
             Assert(falseBytes[falseBytes.Length - 4] == 0x10,
                 "FALSE application BOOLEAN tag LVT=0");
-            Assert(trueBytes[trueBytes.Length - 3] == 0x4F &&
-                   falseBytes[falseBytes.Length - 3] == 0x4F,
+            Assert(trueBytes[trueBytes.Length - 3] == 0x3F &&
+                   falseBytes[falseBytes.Length - 3] == 0x3F,
                 "Boolean WriteProperty closing tag doğru");
         }
 

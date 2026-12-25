@@ -14,8 +14,9 @@ namespace ModbusScan.BACnet.Services.Unconfirmed
         {
             var apdu = new WhoIs(startAddress, endAddress);
             var npdu = new BacNetIpNpdu();
-            npdu.Destination = new BacNetAddress();
-            npdu.Destination.Network = ByteConverter.GetBytes((ushort)65535);
+            // Broadcast frames use BVLC function 0x0B with NO destination field;
+            // the IP broadcast address carries the "who is out there" scope.
+            npdu.Function = BacNetEnums.BACNET_BVLC_FUNCTION.BVLC_ORIGINAL_BROADCAST_NPDU;
 
             BacNetDevice.Instance.Services.Execute(npdu, apdu);
             //WaitForResponce();
