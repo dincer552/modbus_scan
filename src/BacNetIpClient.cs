@@ -33,6 +33,11 @@ namespace ModbusScan
         private BacNetIpNetwork _network;
         private string _description = "";
         private int _udpPort = 47808;
+        private readonly Dictionary<uint, BacNetRemoteDevice> _manualRemoteDevices =
+            new Dictionary<uint, BacNetRemoteDevice>();
+        private readonly Dictionary<uint, BacNetRemoteDeviceInfo> _manualDeviceInfos =
+            new Dictionary<uint, BacNetRemoteDeviceInfo>();
+        private readonly object _manualSync = new object();
 
         public bool IsConnected { get { return _network != null; } }
         public string Description { get { return _description; } }
@@ -106,7 +111,106 @@ namespace ModbusScan
             catch { }
 
             DiscoveredDevices.Clear();
+            lock (_manualSync)
+            {
+                _manualRemoteDevices.Clear();
+                _manualDeviceInfos.Clear();
+            }
             _description = "";
+        }
+
+        /// <summary>
+        /// Builds a BACnet/IP remote station from a manually supplied IPv4 address,
+        /// UDP port and 22-bit Device Object instance number.
+        /// </summary>
+        public static BacNetRemoteDevice CreateManualRemoteDevice(uint deviceId, IPAddress remoteIp, int remoteUdpPort)
+        {
+            ValidateWhoIsRange(deviceId, deviceId);
+            if (remoteIp == null || remoteIp.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+                throw new ArgumentException("Manuel BACnet hedefi IPv4 olmalı.", "remoteIp");
+            if (remoteUdpPort < 1 || remoteUdpPort > 65535)
+                throw new ArgumentOutOfRangeException("remoteUdpPort", "Uzak UDP portu 1..65535 olmalı.");
+
+            byte[] ipBytes = remoteIp.GetAddressBytes();
+            byte[] macAddress = new byte[6];
+            Array.Copy(ipBytes, 0, macAddress, 0, 4);
+            macAddress[4] = (byte)((remoteUdpPort >> 8) & 0xFF);
+            macAddress[5] = (byte)(remoteUdpPort & 0xFF);
+
+            return new BacNetRemoteDevice
+            {
+                InstanceNumber = deviceId,
+                EndPoint = new IPEndPoint(remoteIp, remoteUdpPort),
+                BacAddress = new BacNetAddress
+                {
+                    Network = new byte[] { 0, 0 },
+                    Address = macAddress
+                },
+                MaxApduLength = new BacNetUInt(1476),
+                Segmentation = BacNetEnums.BACNET_SEGMENTATION.SEGMENTATION_NONE,
+                VendorId = new BacNetUInt(0)
+            };
+        }
+
+        /// <summary>
+        /// Registers a manual endpoint in the same remote-device table used by
+        /// Who-Is discovery and subsequent ReadProperty/WriteProperty operations.
+        /// </summary>
+        public BacNetRemoteDeviceInfo RegisterManualDevice(IPAddress remoteIp, int remoteUdpPort, uint deviceId)
+        {
+            if (!IsConnected)
+                throw new InvalidOperationException("Önce yerel BACnet/IP bağlantısını kurun.");
+
+            BacNetRemoteDevice remote = CreateManualRemoteDevice(deviceId, remoteIp, remoteUdpPort);
+            BacNetRemoteDeviceInfo info = new BacNetRemoteDeviceInfo
+            {
+                InstanceNumber = deviceId,
+                EndPoint = remote.EndPoint,
+                VendorId = 0,
+                VendorName = GetVendorName(0),
+                ObjectName = "Manuel hedef",
+                ModelName = "Henüz okunmadı",
+                MaxApduLength = 1476,
+                Segmentation = BacNetEnums.BACNET_SEGMENTATION.SEGMENTATION_NONE
+            };
+
+            lock (_manualSync)
+            {
+                _manualRemoteDevices[deviceId] = remote;
+                _manualDeviceInfos[deviceId] = info;
+            }
+
+            lock (BacNetDevice.Instance.Remote)
+            {
+                BacNetRemoteDevice existing = BacNetDevice.Instance.Remote.Find(d => d.InstanceNumber == deviceId);
+                if (existing != null) BacNetDevice.Instance.Remote.Remove(existing);
+                BacNetDevice.Instance.Remote.Add(remote);
+            }
+
+            DiscoveredDevices.RemoveAll(d => d.InstanceNumber == deviceId);
+            DiscoveredDevices.Add(info);
+            return info;
+        }
+
+        private void RestoreManualDevices()
+        {
+            lock (_manualSync)
+            {
+                lock (BacNetDevice.Instance.Remote)
+                {
+                    foreach (KeyValuePair<uint, BacNetRemoteDevice> item in _manualRemoteDevices)
+                    {
+                        bool exists = BacNetDevice.Instance.Remote.Exists(d => d.InstanceNumber == item.Key);
+                        if (!exists) BacNetDevice.Instance.Remote.Add(item.Value);
+                    }
+                }
+
+                foreach (KeyValuePair<uint, BacNetRemoteDeviceInfo> item in _manualDeviceInfos)
+                {
+                    if (!DiscoveredDevices.Exists(d => d.InstanceNumber == item.Key))
+                        DiscoveredDevices.Add(item.Value);
+                }
+            }
         }
 
         public static void ValidateWhoIsRange(uint lowLimit, uint highLimit)
@@ -199,6 +303,9 @@ namespace ModbusScan
                 Thread.Sleep(20);
             }
 
+            // Manual endpoints remain available after a refresh; a real I-Am response
+            // wins over the stored manual endpoint for the same Device ID.
+            RestoreManualDevices();
             return new List<BacNetRemoteDeviceInfo>(DiscoveredDevices);
         }
 

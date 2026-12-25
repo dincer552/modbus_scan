@@ -2,10 +2,11 @@
 using System.Reflection;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("0.38.0")]
-[assembly: AssemblyFileVersion("0.38.0")]
+[assembly: AssemblyVersion("0.38.2")]
+[assembly: AssemblyFileVersion("0.38.2")]
 [assembly: AssemblyTitle("Modbus Test")]
 [assembly: AssemblyProduct("ModbusScan")]
+[assembly: AssemblyInformationalVersion("0.38.2")]
 
 namespace ModbusScan
 {

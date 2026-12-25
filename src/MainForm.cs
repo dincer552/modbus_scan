@@ -35,6 +35,10 @@ namespace ModbusScan
         private string _bacnetLocalIp = "";
         private string _bacnetSubnetMask = "";
         private int _bacnetUdpPort = 47808;
+        private bool _bacnetManualTargetEnabled;
+        private string _bacnetRemoteIp = "192.168.1.100";
+        private int _bacnetRemoteUdpPort = 47808;
+        private uint _bacnetRemoteDeviceId = 1001;
 
         // BACnet IP okuma kontrolleri
         private Label lblBacnetObjectType, lblBacnetObjectInstance, lblBacnetProperty;
@@ -156,6 +160,10 @@ namespace ModbusScan
                         case "bacnetsubnet": _bacnetSubnetMask = val; break;
                         case "bacnetudpport": { int parsedPort; if (int.TryParse(val, out parsedPort) && parsedPort >= 1 && parsedPort <= 65535) _bacnetUdpPort = parsedPort; break; }
                         case "bacnettimeout": { int parsedTimeout; if (int.TryParse(val, out parsedTimeout) && parsedTimeout >= 100 && parsedTimeout <= 120000) _bacnetTimeoutMs = parsedTimeout; break; }
+                        case "bacnetmanual": _bacnetManualTargetEnabled = val == "1"; break;
+                        case "bacnetremoteip": _bacnetRemoteIp = val; break;
+                        case "bacnetremoteport": { int parsedRemotePort; if (int.TryParse(val, out parsedRemotePort) && parsedRemotePort >= 1 && parsedRemotePort <= 65535) _bacnetRemoteUdpPort = parsedRemotePort; break; }
+                        case "bacnetdeviceid": { uint parsedDeviceId; if (uint.TryParse(val, out parsedDeviceId) && parsedDeviceId <= 4194303) _bacnetRemoteDeviceId = parsedDeviceId; break; }
                         case "ip": txtIp.Text = val; break;
                         case "port": txtPort.Text = val; break;
                         case "unit": txtUnit.Text = val; break;
@@ -252,6 +260,10 @@ namespace ModbusScan
                     "bacnetsubnet=" + _bacnetSubnetMask,
                     "bacnetudpport=" + _bacnetUdpPort.ToString(CultureInfo.InvariantCulture),
                     "bacnettimeout=" + _bacnetTimeoutMs.ToString(CultureInfo.InvariantCulture),
+                    "bacnetmanual=" + (_bacnetManualTargetEnabled ? "1" : "0"),
+                    "bacnetremoteip=" + _bacnetRemoteIp,
+                    "bacnetremoteport=" + _bacnetRemoteUdpPort.ToString(CultureInfo.InvariantCulture),
+                    "bacnetdeviceid=" + _bacnetRemoteDeviceId.ToString(CultureInfo.InvariantCulture),
                     "ip=" + txtIp.Text.Trim(),
                     "port=" + txtPort.Text.Trim(),
                     "unit=" + txtUnit.Text.Trim(),
@@ -748,7 +760,7 @@ namespace ModbusScan
             lblUpdate = new Label();
             lblUpdate.SetBounds(8, 229, 296, 16);
             lblUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblUpdate.Text = "Güncelleme: henüz denetlenmedi";
+            lblUpdate.Text = "Yüklü sürüm: v" + Updater.CurrentVersion.ToString(3) + " · güncelleme kontrolü bekleniyor";
             lblUpdate.ForeColor = UiTheme.MutedFore;
 
             btnCheckUpdate = new Button();
@@ -1789,7 +1801,8 @@ namespace ModbusScan
                 else if (bacnet)
                 {
                     using (BacNetConnectionDialog dialog = new BacNetConnectionDialog(
-                        _bacnetLocalIp, _bacnetSubnetMask, _bacnetUdpPort, _bacnetTimeoutMs))
+                        _bacnetLocalIp, _bacnetSubnetMask, _bacnetUdpPort, _bacnetTimeoutMs,
+                        _bacnetManualTargetEnabled, _bacnetRemoteIp, _bacnetRemoteUdpPort, _bacnetRemoteDeviceId))
                     {
                         if (dialog.ShowDialog(this) != DialogResult.OK)
                         {
@@ -1801,8 +1814,23 @@ namespace ModbusScan
                         _bacnetLocalIp = dialog.LocalAddress.ToString();
                         _bacnetSubnetMask = dialog.SubnetMask.ToString();
                         _bacnetUdpPort = dialog.UdpPort;
+                        _bacnetManualTargetEnabled = dialog.ManualTargetEnabled;
+                        _bacnetRemoteIp = dialog.RemoteAddress == null ? _bacnetRemoteIp : dialog.RemoteAddress.ToString();
+                        if (dialog.ManualTargetEnabled)
+                        {
+                            _bacnetRemoteUdpPort = dialog.RemoteUdpPort;
+                            _bacnetRemoteDeviceId = dialog.RemoteDeviceId;
+                        }
+
                         _bacnet.Connect(dialog.LocalAddress.ToString(), dialog.SubnetMask.ToString(),
                             dialog.TimeoutMs, dialog.UdpPort);
+                        if (dialog.ManualTargetEnabled)
+                        {
+                            _bacnet.RegisterManualDevice(dialog.RemoteAddress, dialog.RemoteUdpPort, dialog.RemoteDeviceId);
+                            Log("Manuel BACnet hedefi eklendi: " + dialog.RemoteAddress + ":" +
+                                dialog.RemoteUdpPort + " · Device ID " + dialog.RemoteDeviceId +
+                                ". Cihaz yanıtı Cihaz/Nokta Keşfi ekranında doğrulanacak.");
+                        }
                     }
                 }
                 else
@@ -3363,8 +3391,8 @@ namespace ModbusScan
                 btnUpdate.Text = info.AssetAvailable ? "Güncelle" : "Sayfayı aç";
                 lblUpdate.ForeColor = info.AssetAvailable ? Color.FromArgb(0, 128, 0) : Color.DarkOrange;
                 lblUpdate.Text = info.AssetAvailable
-                    ? "YENİ sürüm var: " + info.Tag + " (" + Updater.FormatSize(info.SizeBytes) + ")"
-                    : "Yeni sürüm " + info.Tag + " ama hazır exe yok";
+                    ? "Yüklü v" + Updater.CurrentVersion.ToString(3) + " → Yeni " + info.Tag + " (" + Updater.FormatSize(info.SizeBytes) + ")"
+                    : "Yeni " + info.Tag + " var; hazır EXE bulunamadı";
                 if (changed || manual) Log("GitHub'da yeni sürüm: " + info.Tag);
             }
             else
@@ -3414,7 +3442,7 @@ namespace ModbusScan
         {
             if (ok)
             {
-                lblUpdate.Text = "İndirildi, program kapanıyor…";
+                lblUpdate.Text = "v" + (_updateInfo == null ? "" : _updateInfo.Tag) + " indirildi, yeniden başlatılıyor…";
                 lblUpdate.ForeColor = UiTheme.OkFore;
                 Log("Güncelleme indirildi; değişim betiği başlatıldı, program kapanıyor.");
                 Close();

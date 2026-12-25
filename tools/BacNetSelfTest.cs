@@ -145,6 +145,37 @@ namespace ModbusScan
             Assert(rejected, "Who-Is aralığında başlangıç bitişi aşamıyor");
         }
 
+        private static void TestManualDeviceAddress()
+        {
+            BacNetRemoteDevice remote = BacNetIpClient.CreateManualRemoteDevice(
+                123456, IPAddress.Parse("192.168.10.22"), 47809);
+
+            Assert(remote.InstanceNumber == 123456,
+                "Manuel cihaz Device ID kaydı");
+            Assert(remote.EndPoint.Address.Equals(IPAddress.Parse("192.168.10.22")) &&
+                   remote.EndPoint.Port == 47809,
+                "Manuel cihaz uzak IPv4/UDP endpoint");
+            Assert(remote.BacAddress != null && remote.BacAddress.Network != null &&
+                   remote.BacAddress.Network.Length == 2 &&
+                   remote.BacAddress.Network[0] == 0 && remote.BacAddress.Network[1] == 0,
+                "Manuel BACnet/IP hedefi yerel BACnet ağında adresleniyor");
+            Assert(remote.BacAddress.Address != null && remote.BacAddress.Address.Length == 6 &&
+                   remote.BacAddress.Address[0] == 192 && remote.BacAddress.Address[1] == 168 &&
+                   remote.BacAddress.Address[2] == 10 && remote.BacAddress.Address[3] == 22 &&
+                   remote.BacAddress.Address[4] == 0xBB && remote.BacAddress.Address[5] == 0x41,
+                "Manuel BACnet MAC alanı IPv4 + UDP port big-endian biçiminde kuruluyor");
+
+            bool rejected = false;
+            try { BacNetIpClient.CreateManualRemoteDevice(4194304, IPAddress.Parse("192.168.1.10"), 47808); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Assert(rejected, "Manuel Device ID 22-bit aralık dışında reddediliyor");
+
+            rejected = false;
+            try { BacNetIpClient.CreateManualRemoteDevice(1, IPAddress.Parse("192.168.1.10"), 0); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Assert(rejected, "Manuel uzak UDP portu geçersizse reddediliyor");
+        }
+
         private static void TestVendorCatalog()
         {
             Assert(BacNetIpClient.GetVendorName(7) == "Siemens Schweiz AG",
@@ -187,6 +218,7 @@ namespace ModbusScan
                 TestSignedIntegerLength();
                 TestWhoIsRange();
                 TestWhoIsEncoding();
+                TestManualDeviceAddress();
                 TestVendorCatalog();
                 TestReadTimeout();
                 Console.WriteLine();

@@ -46,7 +46,7 @@ namespace ModbusScan
                 ConfigureSplitLayout();
                 if (_deviceObjectSplit != null)
                     _deviceObjectSplit.SizeChanged += OnDeviceObjectSplitSizeChanged;
-                DiscoverDevices();
+                LoadKnownDevicesOrDiscover();
             };
         }
 
@@ -331,6 +331,34 @@ namespace ModbusScan
             grid.BorderStyle = BorderStyle.FixedSingle;
             grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
             return grid;
+        }
+
+        private void LoadKnownDevicesOrDiscover()
+        {
+            List<BacNetRemoteDeviceInfo> known = new List<BacNetRemoteDeviceInfo>(_client.DiscoveredDevices);
+            if (known.Count == 0)
+            {
+                DiscoverDevices();
+                return;
+            }
+
+            _bindingDevices = true;
+            _deviceGrid.Rows.Clear();
+            _objectGrid.Rows.Clear();
+            _allObjects.Clear();
+            foreach (BacNetRemoteDeviceInfo device in known)
+                AddDiscoveredDevice(device);
+            _bindingDevices = false;
+
+            _status.Text = known.Count + " kayıtlı / manuel cihaz hazır. İsterseniz ağ keşfini başlatın.";
+            _status.ForeColor = Color.DarkGreen;
+            _readObjectsButton.Enabled = known.Count > 0;
+            if (_deviceGrid.Rows.Count > 0)
+            {
+                _deviceGrid.CurrentCell = _deviceGrid.Rows[0].Cells[0];
+                _deviceGrid.Rows[0].Selected = true;
+                LoadSelectedObjects();
+            }
         }
 
         private void DiscoverDevices()
