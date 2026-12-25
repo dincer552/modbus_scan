@@ -32,13 +32,22 @@ namespace ModbusScan
         private bool _busy;
         private bool _bindingDevices;
         private uint _selectedDeviceId;
+        private SplitContainer _deviceObjectSplit;
+        private bool _splitLayoutInitialized;
+        private bool _configuringSplitLayout;
 
         public BacNetDeviceBrowserForm(BacNetIpClient client, int timeoutMs)
         {
             _client = client;
             _timeoutMs = timeoutMs < 100 ? 3000 : timeoutMs;
             BuildUi();
-            Shown += delegate { DiscoverDevices(); };
+            Shown += delegate
+            {
+                ConfigureSplitLayout();
+                if (_deviceObjectSplit != null)
+                    _deviceObjectSplit.SizeChanged += OnDeviceObjectSplitSizeChanged;
+                DiscoverDevices();
+            };
         }
 
         private void BuildUi()
@@ -128,11 +137,12 @@ namespace ModbusScan
             toolbar.Controls.Add(rangeNote);
 
             SplitContainer split = new SplitContainer();
+            _deviceObjectSplit = split;
             split.Dock = DockStyle.Fill;
             split.Orientation = Orientation.Horizontal;
-            split.SplitterDistance = 205;
-            split.Panel1MinSize = 130;
-            split.Panel2MinSize = 220;
+            // SplitterDistance and panel minimums are applied after the docked
+            // control receives its real client size (see ConfigureSplitLayout).
+            // Setting 205 here is unsafe: a new SplitContainer starts at 150x100.
 
             _deviceGrid = CreateGrid();
             _deviceGrid.Dock = DockStyle.Fill;
@@ -213,6 +223,86 @@ namespace ModbusScan
             FormClosing += delegate { _cancelRequested = true; };
             BacNetUiTheme.ApplyStage(this, 2, "Cihaz tarama ve nokta listesi",
                 "Who-Is keşfi, Device ID aralığı, Object_List, filtreleme ve toplu Present Value okuma.");
+        }
+
+        private void OnDeviceObjectSplitSizeChanged(object sender, EventArgs e)
+        {
+            ConfigureSplitLayout();
+        }
+
+        /// <summary>
+        /// Applies SplitContainer constraints only after WinForms has laid out the
+        /// docked control. The initial 150x100 size is too small for the desired
+        /// 130/220 panel minimums and a 205 pixel split distance.
+        /// </summary>
+        private void ConfigureSplitLayout()
+        {
+            SplitContainer split = _deviceObjectSplit;
+            if (split == null || split.IsDisposed || _configuringSplitLayout ||
+                !split.IsHandleCreated)
+                return;
+
+            int dimension = split.Orientation == Orientation.Vertical
+                ? split.ClientSize.Width
+                : split.ClientSize.Height;
+            if (dimension < 2)
+                return;
+
+            // Keep both panes usable even if Windows applies an unusually small
+            // client area (for example, with DPI scaling or a constrained desktop).
+            int availableForPanels = Math.Max(0, dimension - 1);
+            int panel1Minimum = Math.Min(130, availableForPanels / 2);
+            int panel2Minimum = Math.Min(220, availableForPanels - panel1Minimum);
+
+            int desiredDistance = _splitLayoutInitialized ? split.SplitterDistance : 205;
+            int maximumDistance = Math.Max(panel1Minimum, dimension - panel2Minimum);
+            desiredDistance = Math.Max(panel1Minimum,
+                Math.Min(desiredDistance, maximumDistance));
+
+            _configuringSplitLayout = true;
+            try
+            {
+                // Relax existing limits first so a resize can be handled in either
+                // direction without a transient invalid SplitterDistance.
+                split.Panel1MinSize = 0;
+                split.Panel2MinSize = 0;
+                split.SplitterDistance = Math.Max(0,
+                    Math.Min(desiredDistance, Math.Max(0, dimension - 1)));
+
+                // Move the divider into the final valid range before applying
+                // Panel2MinSize; otherwise its setter can reject the old position.
+                split.Panel1MinSize = panel1Minimum;
+                split.SplitterDistance = desiredDistance;
+                split.Panel2MinSize = panel2Minimum;
+                split.SplitterDistance = desiredDistance;
+                _splitLayoutInitialized = true;
+            }
+            catch (Exception ex)
+            {
+                NLog.LogManager.GetCurrentClassLogger().Error(
+                    "BACnet SplitContainer yerleşimi ayarlanamadı: " + ex);
+                if (_status != null)
+                {
+                    _status.Text = "Pencere yerleşimi ayarlanamadı; güvenli düzen deneniyor.";
+                    _status.ForeColor = Color.Firebrick;
+                }
+                try
+                {
+                    split.Panel1MinSize = 0;
+                    split.Panel2MinSize = 0;
+                    split.SplitterDistance = Math.Max(0,
+                        Math.Min(205, Math.Max(0, dimension - 1)));
+                }
+                catch (Exception fallbackException)
+                {
+                    NLog.LogManager.GetCurrentClassLogger().Error(
+                        "BACnet SplitContainer güvenli düzeni de uygulanamadı: " + fallbackException);
+                }
+            }
+            finally
+            {
+                _configuringSplitLayout = false;
+            }
         }
 
         private static NumericUpDown CreateNumber(decimal minimum, decimal maximum, decimal value,
