@@ -62,17 +62,15 @@ namespace ModbusScan.BACnet.Network
             if (message == null || message.Length == 0)
                 throw new ArgumentException("BACnet mesajı boş olamaz.", "message");
 
+            // Send on the persistent listener socket: the reply comes back to the
+            // same port, and a short-lived second socket would race the listener
+            // for that datagram (Windows delivers to the last bound socket).
+            BacNetListener listener = BacNetDevice.Instance.Listener;
+            if (listener == null) throw new InvalidOperationException("BACnet/IP dinleyicisi kapalı.");
+
+            IPEndPoint destination = endPoint ?? new IPEndPoint(_broadcast, _udpPort);
             lock (SyncRoot)
-            {
-                using (UdpClient udp = new UdpClient(AddressFamily.InterNetwork))
-                {
-                    udp.EnableBroadcast = true;
-                    udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                    udp.Client.Bind(new IPEndPoint(_address, _udpPort));
-                    IPEndPoint destination = endPoint ?? new IPEndPoint(_broadcast, _udpPort);
-                    udp.Send(message, message.Length, destination);
-                }
-            }
+                listener.Send(message, destination);
         }
 
         public void Dispose()

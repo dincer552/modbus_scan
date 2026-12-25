@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-set VERSION=0.38.4
+set VERSION=0.39.0
 
 rem Uygulama basligindaki ve updater'in karsilastirdigi assembly surumunu release surumuyle eslestir.
 findstr /C:"AssemblyVersion" src\Program.cs | find "%VERSION%" >nul
@@ -43,7 +43,7 @@ echo [1/4] ModbusScan.exe derleniyor...
   src\TcpScanDialog.cs src\ModbusSlaveSimulator.cs src\SlaveSimulatorForm.cs ^
   src\UiTheme.cs src\UiText.cs src\UiLanguage.cs src\MultiDeviceMonitor.cs src\MultiDeviceForm.cs ^
   src\WriteDialog.cs src\MainForm.cs src\Program.cs ^
-  src\BacNetIpClient.cs src\BacNetNodeDialog.cs src\NLogBootstrap.cs src\BacNetConnectionDialog.cs src\BacNetUiTheme.cs src\BacNetDeviceBrowserForm.cs src\BacNetObjectPropertiesForm.cs src\CommissioningRecord.cs ^
+  src\BacNetIpClient.cs src\NLogBootstrap.cs src\SettingsStore.cs src\BacNetUiTheme.cs src\BacNetDeviceBrowserForm.cs src\BacNetObjectPropertiesForm.cs src\CommissioningRecord.cs ^
   src\BACnet\BacNetDevice.cs src\BACnet\BacNetEnums.cs src\BACnet\BacNetListener.cs src\BACnet\BacNetResponse.cs src\BACnet\BacNetServices.cs src\BACnet\ByteConverter.cs ^
   src\BACnet\Network\BacNetIpNetwork.cs src\BACnet\Network\IBacNetNetwork.cs ^
   src\BACnet\NPDU\BacNetIpNpdu.cs src\BACnet\NPDU\IBacNetNpdu.cs ^

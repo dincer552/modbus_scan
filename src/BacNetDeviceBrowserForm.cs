@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Threading;
 using System.Windows.Forms;
 using ModbusScan.BACnet;
@@ -9,11 +12,41 @@ using ModbusScan.BACnet.Types;
 
 namespace ModbusScan
 {
-    /// <summary>Stage 2: discovers BACnet devices and lists each device's Object_List.</summary>
+    /// <summary>
+    /// Self-contained BACnet/IP station window (Yabe-style): the connection box
+    /// (local interface, UDP port, timeout, discovery or manual IP target) lives
+    /// here; the main form only opens this window.
+    /// </summary>
     public class BacNetDeviceBrowserForm : Form
     {
-        private readonly BacNetIpClient _client;
-        private readonly int _timeoutMs;
+        private sealed class InterfaceChoice
+        {
+            public string Name;
+            public IPAddress Address;
+            public IPAddress Mask;
+
+            public override string ToString()
+            {
+                return Name + "  ·  " + Address + " / " + Mask;
+            }
+        }
+
+        private readonly BacNetIpClient _client = new BacNetIpClient();
+        private int _timeoutMs = 3000;
+
+        private ComboBox _cmbInterface;
+        private TextBox _txtLocalPort;
+        private TextBox _txtTimeout;
+        private RadioButton _rbDiscovery;
+        private RadioButton _rbManual;
+        private TextBox _txtRemoteIp;
+        private TextBox _txtRemotePort;
+        private TextBox _txtDeviceId;
+        private Button _btnNetConnect;
+        private Button _btnNetDisconnect;
+        private Label _lblConnStatus;
+        private Label _lblConnError;
+
         private DataGridView _deviceGrid;
         private DataGridView _objectGrid;
         private Button _discoverButton;
@@ -36,27 +69,107 @@ namespace ModbusScan
         private bool _splitLayoutInitialized;
         private bool _configuringSplitLayout;
 
-        public BacNetDeviceBrowserForm(BacNetIpClient client, int timeoutMs)
+        public BacNetDeviceBrowserForm()
         {
-            _client = client;
-            _timeoutMs = timeoutMs < 100 ? 3000 : timeoutMs;
             BuildUi();
+            LoadInterfaces();
+            ApplySavedSettings();
+            ApplyConnectedState(false);
             Shown += delegate
             {
                 ConfigureSplitLayout();
                 if (_deviceObjectSplit != null)
                     _deviceObjectSplit.SizeChanged += OnDeviceObjectSplitSizeChanged;
-                LoadKnownDevicesOrDiscover();
             };
         }
 
         private void BuildUi()
         {
-            Text = "BACnet/IP · Cihaz ve nokta keşfi";
+            Text = "BACnet/IP · Bağlantı, cihaz ve nokta keşfi";
             ClientSize = new Size(1120, 720);
             MinimumSize = new Size(920, 620);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Segoe UI", 8.5f);
+
+            GroupBox connGroup = new GroupBox();
+            connGroup.Text = "01 · Bağlantı — yerel arayüz ve hedef cihaz";
+            connGroup.Dock = DockStyle.Top;
+            connGroup.Height = 150;
+
+            connGroup.Controls.Add(MakeLabel("Ağ arayüzü", 12, 25, 70));
+            _cmbInterface = new ComboBox();
+            _cmbInterface.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbInterface.SetBounds(86, 22, 300, 24);
+            // Dönüştürücü/VPN takılıp çıkarılabiliyor: liste her açılışta tazelenir.
+            _cmbInterface.DropDown += delegate { LoadInterfaces(); };
+            connGroup.Controls.Add(_cmbInterface);
+
+            connGroup.Controls.Add(MakeLabel("Yerel UDP", 400, 25, 58));
+            _txtLocalPort = MakeTextBox("47808", 462, 22, 52);
+            connGroup.Controls.Add(_txtLocalPort);
+
+            connGroup.Controls.Add(MakeLabel("Aşım (ms)", 524, 25, 60));
+            _txtTimeout = MakeTextBox("3000", 588, 22, 50);
+            connGroup.Controls.Add(_txtTimeout);
+
+            _btnNetConnect = new Button();
+            _btnNetConnect.Text = "Bağlan";
+            _btnNetConnect.SetBounds(652, 20, 84, 28);
+            _btnNetConnect.Click += delegate { OnNetworkConnect(); };
+            connGroup.Controls.Add(_btnNetConnect);
+
+            _btnNetDisconnect = new Button();
+            _btnNetDisconnect.Text = "Kes";
+            _btnNetDisconnect.SetBounds(742, 20, 60, 28);
+            _btnNetDisconnect.Enabled = false;
+            _btnNetDisconnect.Click += delegate { OnNetworkDisconnect(); };
+            connGroup.Controls.Add(_btnNetDisconnect);
+
+            _lblConnStatus = new Label();
+            _lblConnStatus.Text = "Bağlı değil";
+            _lblConnStatus.SetBounds(812, 25, 120, 20);
+            _lblConnStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _lblConnStatus.ForeColor = Color.DimGray;
+            connGroup.Controls.Add(_lblConnStatus);
+
+            _rbDiscovery = new RadioButton();
+            _rbDiscovery.Text = "Ağdan otomatik keşif (Who-Is yayını)";
+            _rbDiscovery.SetBounds(14, 58, 260, 22);
+            _rbDiscovery.Checked = true;
+            connGroup.Controls.Add(_rbDiscovery);
+
+            _rbManual = new RadioButton();
+            _rbManual.Text = "Manuel hedef: IP / UDP port / Device ID";
+            _rbManual.SetBounds(292, 58, 300, 22);
+            connGroup.Controls.Add(_rbManual);
+
+            Label ipLabel = MakeLabel("Cihaz IPv4", 20, 90, 60);
+            connGroup.Controls.Add(ipLabel);
+            _txtRemoteIp = MakeTextBox("192.168.1.100", 84, 87, 110);
+            connGroup.Controls.Add(_txtRemoteIp);
+
+            Label rportLabel = MakeLabel("UDP port", 206, 90, 52);
+            connGroup.Controls.Add(rportLabel);
+            _txtRemotePort = MakeTextBox("47808", 262, 87, 50);
+            connGroup.Controls.Add(_txtRemotePort);
+
+            Label idLabel = MakeLabel("Device ID", 324, 90, 56);
+            connGroup.Controls.Add(idLabel);
+            _txtDeviceId = MakeTextBox("1001", 384, 87, 60);
+            connGroup.Controls.Add(_txtDeviceId);
+
+            Label manualHint = new Label();
+            manualHint.Text = "Farklı alt ağa tek yönlü okuma çalışır; yayın keşfi yalnız yerel alt ağda duyulur. Device ID: 0–4.194.303";
+            manualHint.SetBounds(456, 90, 476, 20);
+            manualHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            manualHint.ForeColor = Color.Gray;
+            connGroup.Controls.Add(manualHint);
+
+            _lblConnError = new Label();
+            _lblConnError.SetBounds(14, 120, 780, 20);
+            _lblConnError.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _lblConnError.ForeColor = Color.Firebrick;
+            connGroup.Controls.Add(_lblConnError);
 
             Panel toolbar = new Panel();
             toolbar.Dock = DockStyle.Top;
@@ -102,7 +215,7 @@ namespace ModbusScan
             toolbar.Controls.Add(_openButton);
 
             _status = new Label();
-            _status.Text = "BACnet/IP ağı hazır.";
+            _status.Text = "Yerel arayüzü seçip Bağlan'a basın.";
             _status.SetBounds(646, 12, 420, 20);
             _status.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _status.ForeColor = Color.DimGray;
@@ -126,7 +239,7 @@ namespace ModbusScan
             durationLabel.Text = "Tarama süresi (ms)";
             durationLabel.SetBounds(420, 54, 118, 20);
             toolbar.Controls.Add(durationLabel);
-            _scanDuration = CreateNumber(100, 120000, _timeoutMs, 540, 50, 100);
+            _scanDuration = CreateNumber(100, 120000, 3000, 540, 50, 100);
             _scanDuration.Increment = 500;
             toolbar.Controls.Add(_scanDuration);
 
@@ -218,11 +331,277 @@ namespace ModbusScan
             split.Panel2.Controls.Add(_objectGrid);
             split.Panel2.Controls.Add(objectHeader);
 
+            // Docking stacks from the last added control inward:
+            // connGroup on top, toolbar below it, split filling the rest.
             Controls.Add(split);
             Controls.Add(toolbar);
-            FormClosing += delegate { _cancelRequested = true; };
-            BacNetUiTheme.ApplyStage(this, 2, "Cihaz tarama ve nokta listesi",
-                "Who-Is keşfi, Device ID aralığı, Object_List, filtreleme ve toplu Present Value okuma.");
+            Controls.Add(connGroup);
+            FormClosing += delegate
+            {
+                _cancelRequested = true;
+                SaveBacnetSettings();
+                _client.Close();
+            };
+            BacNetUiTheme.ApplyStage(this, 1, "Bağlantı, cihaz tarama ve nokta listesi",
+                "Yerel arayüzü seçip bağlan; ardından Who-Is yayını veya manuel IP hedefiyle cihaz ve noktaları getir.");
+        }
+
+        private static Label MakeLabel(string text, int x, int y, int width)
+        {
+            Label label = new Label();
+            label.Text = text;
+            label.SetBounds(x, y, width, 22);
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            return label;
+        }
+
+        private static TextBox MakeTextBox(string text, int x, int y, int width)
+        {
+            TextBox box = new TextBox();
+            box.Text = text;
+            box.SetBounds(x, y, width, 24);
+            return box;
+        }
+
+        private void LoadInterfaces()
+        {
+            string preferred = SelectedInterfaceAddress() ?? "";
+            _cmbInterface.Items.Clear();
+            try
+            {
+                foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (nic.OperationalStatus != OperationalStatus.Up ||
+                        nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                        continue;
+
+                    IPInterfaceProperties properties;
+                    try { properties = nic.GetIPProperties(); }
+                    catch { continue; }
+
+                    foreach (UnicastIPAddressInformation unicast in properties.UnicastAddresses)
+                    {
+                        if (unicast.Address == null ||
+                            unicast.Address.AddressFamily != AddressFamily.InterNetwork ||
+                            unicast.IPv4Mask == null)
+                            continue;
+
+                        _cmbInterface.Items.Add(new InterfaceChoice
+                        {
+                            Name = nic.Name,
+                            Address = unicast.Address,
+                            Mask = unicast.IPv4Mask
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _lblConnError.Text = "Ağ arayüzleri okunamadı: " + ex.Message;
+            }
+
+            if (_cmbInterface.Items.Count == 0)
+            {
+                _lblConnError.Text = "Etkin IPv4 ağ arayüzü bulunamadı.";
+                return;
+            }
+
+            int selected = 0;
+            for (int i = 0; i < _cmbInterface.Items.Count; i++)
+            {
+                InterfaceChoice choice = _cmbInterface.Items[i] as InterfaceChoice;
+                if (choice != null && choice.Address.ToString() == preferred)
+                {
+                    selected = i;
+                    break;
+                }
+            }
+            _cmbInterface.SelectedIndex = selected;
+        }
+
+        private string SelectedInterfaceAddress()
+        {
+            InterfaceChoice choice = _cmbInterface.SelectedItem as InterfaceChoice;
+            return choice == null ? null : choice.Address.ToString();
+        }
+
+        private void ApplySavedSettings()
+        {
+            Dictionary<string, string> saved = SettingsStore.ReadAll();
+            string localIp = SettingsStore.Get(saved, "bacnetlocalip", "");
+
+            if (_cmbInterface.Items.Count > 0 && localIp.Length > 0)
+            {
+                for (int i = 0; i < _cmbInterface.Items.Count; i++)
+                {
+                    InterfaceChoice choice = _cmbInterface.Items[i] as InterfaceChoice;
+                    if (choice != null && choice.Address.ToString() == localIp)
+                    {
+                        _cmbInterface.SelectedIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            _txtLocalPort.Text = SettingsStore.Get(saved, "bacnetudpport", "47808");
+            _txtTimeout.Text = SettingsStore.Get(saved, "bacnettimeout", "3000");
+            _txtRemoteIp.Text = SettingsStore.Get(saved, "bacnetremoteip", "192.168.1.100");
+            _txtRemotePort.Text = SettingsStore.Get(saved, "bacnetremoteport", "47808");
+            _txtDeviceId.Text = SettingsStore.Get(saved, "bacnetdeviceid", "1001");
+            if (SettingsStore.Get(saved, "bacnetmanual", "0") == "1") _rbManual.Checked = true;
+
+            int scanDuration;
+            if (int.TryParse(SettingsStore.Get(saved, "bacnetscanduration", ""),
+                NumberStyles.None, CultureInfo.InvariantCulture, out scanDuration) &&
+                scanDuration >= (int)_scanDuration.Minimum && scanDuration <= (int)_scanDuration.Maximum)
+                _scanDuration.Value = scanDuration;
+        }
+
+        private void SaveBacnetSettings()
+        {
+            Dictionary<string, string> updates = new Dictionary<string, string>();
+            InterfaceChoice choice = _cmbInterface.SelectedItem as InterfaceChoice;
+            updates["bacnetlocalip"] = choice == null ? "" : choice.Address.ToString();
+            updates["bacnetsubnet"] = choice == null ? "" : choice.Mask.ToString();
+            updates["bacnetudpport"] = _txtLocalPort.Text.Trim();
+            updates["bacnettimeout"] = _txtTimeout.Text.Trim();
+            updates["bacnetmanual"] = _rbManual.Checked ? "1" : "0";
+            updates["bacnetremoteip"] = _txtRemoteIp.Text.Trim();
+            updates["bacnetremoteport"] = _txtRemotePort.Text.Trim();
+            updates["bacnetdeviceid"] = _txtDeviceId.Text.Trim();
+            updates["bacnetscanduration"] = ((int)_scanDuration.Value).ToString(CultureInfo.InvariantCulture);
+            SettingsStore.MergeUpdate(updates);
+        }
+
+        private void OnNetworkConnect()
+        {
+            _lblConnError.Text = "";
+            InterfaceChoice choice = _cmbInterface.SelectedItem as InterfaceChoice;
+            if (choice == null)
+            {
+                _lblConnError.Text = "Önce yerel ağ arayüzü seçin.";
+                return;
+            }
+
+            int localPort;
+            if (!int.TryParse(_txtLocalPort.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out localPort) ||
+                localPort < 1 || localPort > 65535)
+            {
+                _lblConnError.Text = "Yerel UDP portu 1..65535 arasında olmalı.";
+                _txtLocalPort.Focus();
+                return;
+            }
+
+            int timeout;
+            if (!int.TryParse(_txtTimeout.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out timeout) ||
+                timeout < 100 || timeout > 120000)
+            {
+                _lblConnError.Text = "Zaman aşımı 100..120000 ms arasında olmalı.";
+                _txtTimeout.Focus();
+                return;
+            }
+
+            bool manual = _rbManual.Checked;
+            IPAddress remoteIp = null;
+            int remotePort = 47808;
+            uint deviceId = 0;
+            if (manual)
+            {
+                if (!IPAddress.TryParse(_txtRemoteIp.Text.Trim(), out remoteIp) ||
+                    remoteIp.AddressFamily != AddressFamily.InterNetwork)
+                {
+                    _lblConnError.Text = "Geçerli bir cihaz IPv4 adresi girin.";
+                    _txtRemoteIp.Focus();
+                    return;
+                }
+                if (!int.TryParse(_txtRemotePort.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out remotePort) ||
+                    remotePort < 1 || remotePort > 65535)
+                {
+                    _lblConnError.Text = "Uzak UDP portu 1..65535 arasında olmalı.";
+                    _txtRemotePort.Focus();
+                    return;
+                }
+                if (!uint.TryParse(_txtDeviceId.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out deviceId) ||
+                    deviceId > 4194303)
+                {
+                    _lblConnError.Text = "Device ID 0..4.194.303 arasında olmalı.";
+                    _txtDeviceId.Focus();
+                    return;
+                }
+            }
+
+            try
+            {
+                _client.Connect(choice.Address.ToString(), choice.Mask.ToString(), timeout, localPort);
+            }
+            catch (Exception ex)
+            {
+                _client.Close();
+                _lblConnError.Text = "Bağlantı hatası: " + ex.Message;
+                ApplyConnectedState(false);
+                return;
+            }
+
+            _timeoutMs = timeout;
+            SaveBacnetSettings();
+            ClearDeviceView();
+            _lblConnStatus.Text = "Bağlı: " + _client.Description;
+            _lblConnStatus.ForeColor = Color.DarkGreen;
+            ApplyConnectedState(true);
+
+            if (manual)
+            {
+                BacNetRemoteDeviceInfo info = _client.RegisterManualDevice(remoteIp, remotePort, deviceId);
+                AddDiscoveredDevice(info);
+                _status.Text = "Manuel hedef eklendi: " + remoteIp + ":" + remotePort +
+                    " · Device ID " + deviceId + " — Object_List okunuyor…";
+                _status.ForeColor = Color.RoyalBlue;
+                if (_deviceGrid.Rows.Count > 0)
+                {
+                    _deviceGrid.CurrentCell = _deviceGrid.Rows[0].Cells[0];
+                    _deviceGrid.Rows[0].Selected = true;
+                    LoadSelectedObjects();
+                }
+            }
+            else
+            {
+                DiscoverDevices();
+            }
+        }
+
+        private void OnNetworkDisconnect()
+        {
+            _cancelRequested = true;
+            _client.Close();
+            ClearDeviceView();
+            SaveBacnetSettings();
+            _lblConnStatus.Text = "Bağlı değil";
+            _lblConnStatus.ForeColor = Color.DimGray;
+            _lblConnError.Text = "";
+            _status.Text = "Bağlantı kesildi.";
+            _status.ForeColor = Color.DimGray;
+            ApplyConnectedState(false);
+        }
+
+        private void ClearDeviceView()
+        {
+            _bindingDevices = true;
+            _deviceGrid.Rows.Clear();
+            _objectGrid.Rows.Clear();
+            _allObjects.Clear();
+            _selectedDeviceId = 0;
+            _bindingDevices = false;
+        }
+
+        private void ApplyConnectedState(bool connected)
+        {
+            _btnNetConnect.Enabled = !connected;
+            _btnNetDisconnect.Enabled = connected;
+            _discoverButton.Enabled = connected;
+            _readObjectsButton.Enabled = false;
+            _readValuesButton.Enabled = false;
+            _openButton.Enabled = false;
+            _cancelButton.Enabled = false;
         }
 
         private void OnDeviceObjectSplitSizeChanged(object sender, EventArgs e)
@@ -333,40 +712,12 @@ namespace ModbusScan
             return grid;
         }
 
-        private void LoadKnownDevicesOrDiscover()
-        {
-            List<BacNetRemoteDeviceInfo> known = new List<BacNetRemoteDeviceInfo>(_client.DiscoveredDevices);
-            if (known.Count == 0)
-            {
-                DiscoverDevices();
-                return;
-            }
-
-            _bindingDevices = true;
-            _deviceGrid.Rows.Clear();
-            _objectGrid.Rows.Clear();
-            _allObjects.Clear();
-            foreach (BacNetRemoteDeviceInfo device in known)
-                AddDiscoveredDevice(device);
-            _bindingDevices = false;
-
-            _status.Text = known.Count + " kayıtlı / manuel cihaz hazır. İsterseniz ağ keşfini başlatın.";
-            _status.ForeColor = Color.DarkGreen;
-            _readObjectsButton.Enabled = known.Count > 0;
-            if (_deviceGrid.Rows.Count > 0)
-            {
-                _deviceGrid.CurrentCell = _deviceGrid.Rows[0].Cells[0];
-                _deviceGrid.Rows[0].Selected = true;
-                LoadSelectedObjects();
-            }
-        }
-
         private void DiscoverDevices()
         {
+            if (!_client.IsConnected || _busy) return;
             uint low = (uint)_deviceIdLow.Value;
             uint high = (uint)_deviceIdHigh.Value;
             int duration = (int)_scanDuration.Value;
-            if (_busy) return;
             try { BacNetIpClient.ValidateWhoIsRange(low, high); }
             catch (Exception ex)
             {
@@ -473,6 +824,7 @@ namespace ModbusScan
 
         private void LoadSelectedObjects()
         {
+            if (!_client.IsConnected) return;
             BacNetRemoteDeviceInfo device = SelectedDevice();
             if (device == null) return;
             _selectedDeviceId = device.InstanceNumber;
@@ -531,15 +883,15 @@ namespace ModbusScan
                 int rowIndex = _objectGrid.Rows.Add(id, type, obj.ObjectId.ToString(), "—", "Çift tık: özellikler");
                 _objectGrid.Rows[rowIndex].Tag = obj;
             }
-            _readValuesButton.Enabled = !_busy && _objectGrid.Rows.Count > 0;
-            _openButton.Enabled = !_busy && SelectedObject() != null;
+            _readValuesButton.Enabled = _client.IsConnected && !_busy && _objectGrid.Rows.Count > 0;
+            _openButton.Enabled = _client.IsConnected && !_busy && SelectedObject() != null;
             if (_status != null && _objectGrid.Rows.Count != _allObjects.Count)
                 _status.Text = _objectGrid.Rows.Count + " / " + _allObjects.Count + " nesne gösteriliyor.";
         }
 
         private void ReadVisibleValues()
         {
-            if (_busy) return;
+            if (!_client.IsConnected || _busy) return;
             List<BacNetObject> visible = new List<BacNetObject>();
             foreach (DataGridViewRow row in _objectGrid.Rows)
             {
@@ -599,10 +951,11 @@ namespace ModbusScan
                 Ui(delegate
                 {
                     _busy = false;
-                    _discoverButton.Enabled = true;
-                    _readObjectsButton.Enabled = SelectedDevice() != null;
-                    _readValuesButton.Enabled = _objectGrid.Rows.Count > 0;
-                    _openButton.Enabled = SelectedObject() != null;
+                    bool connected = _client.IsConnected;
+                    _discoverButton.Enabled = connected;
+                    _readObjectsButton.Enabled = connected && SelectedDevice() != null;
+                    _readValuesButton.Enabled = connected && _objectGrid.Rows.Count > 0;
+                    _openButton.Enabled = connected && SelectedObject() != null;
                     _cancelButton.Enabled = false;
                     _status.Text = (_cancelRequested ? "Okuma durduruldu · " : "Okuma tamamlandı · ") +
                         completed + " / " + visible.Count + " nokta işlendi.";
@@ -654,11 +1007,12 @@ namespace ModbusScan
                 Ui(delegate
                 {
                     _busy = false;
-                    _discoverButton.Enabled = true;
+                    bool connected = _client.IsConnected;
+                    _discoverButton.Enabled = connected;
                     _cancelButton.Enabled = false;
-                    _readObjectsButton.Enabled = SelectedDevice() != null;
-                    _readValuesButton.Enabled = _objectGrid.Rows.Count > 0;
-                    _openButton.Enabled = SelectedObject() != null;
+                    _readObjectsButton.Enabled = connected && SelectedDevice() != null;
+                    _readValuesButton.Enabled = connected && _objectGrid.Rows.Count > 0;
+                    _openButton.Enabled = connected && SelectedObject() != null;
                     if (error != null)
                     {
                         _status.Text = "Hata: " + error.Message;

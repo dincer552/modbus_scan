@@ -51,6 +51,7 @@ namespace ModbusScan.BACnet
                 udp = new UdpClient(AddressFamily.InterNetwork);
                 udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 udp.Client.Bind(new IPEndPoint(_address, _udpPort));
+                udp.EnableBroadcast = true;
                 _udpReceiveClient = udp;
                 _started.Set();
 
@@ -93,6 +94,18 @@ namespace ModbusScan.BACnet
                 if (udp != null) udp.Close();
                 _udpReceiveClient = null;
             }
+        }
+
+        /// <summary>
+        /// Sends through the same socket that receives replies. A transient second
+        /// socket on the port would steal the answer under Windows SO_REUSEADDR
+        /// semantics (last binder wins) and the response would be lost.
+        /// </summary>
+        public void Send(byte[] data, IPEndPoint destination)
+        {
+            UdpClient udp = _udpReceiveClient;
+            if (udp == null) throw new InvalidOperationException("BACnet/IP dinleyicisi çalışmıyor.");
+            udp.Send(data, data.Length, destination);
         }
 
         public void Close()

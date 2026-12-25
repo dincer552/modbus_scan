@@ -994,19 +994,22 @@ namespace ModbusScan.BACnet
 
         public enum BACNET_BVLC_FUNCTION 
         {
-            BVLC_RESULT = 0,
-            BVLC_WRITE_BROADCAST_DISTRIBUTION_TABLE = 1,
-            BVLC_READ_BROADCAST_DIST_TABLE = 2,
-            BVLC_READ_BROADCAST_DIST_TABLE_ACK = 3,
-            BVLC_FORWARDED_NPDU = 4,
-            BVLC_REGISTER_FOREIGN_DEVICE = 5,
-            BVLC_READ_FOREIGN_DEVICE_TABLE = 6,
-            BVLC_READ_FOREIGN_DEVICE_TABLE_ACK = 7,
-            BVLC_DELETE_FOREIGN_DEVICE_TABLE_ENTRY = 8,
-            BVLC_DISTRIBUTE_BROADCAST_TO_NETWORK = 9,
-            BVLC_ORIGINAL_UNICAST_NPDU = 10,
-            BVLC_ORIGINAL_BROADCAST_NPDU = 11,
-            MAX_BVLC_FUNCTION = 12
+            // ASHRAE 135 / BACnet Annex J BVLC function codes. These are NOT a
+            // sequential range: the NPDU-transfer functions start at 0x13.
+            BVLC_RESULT = 0x00,
+            BVLC_WRITE_BROADCAST_DISTRIBUTION_TABLE = 0x01,
+            BVLC_READ_BROADCAST_DIST_TABLE = 0x02,
+            BVLC_READ_BROADCAST_DIST_TABLE_ACK = 0x03,
+            BVLC_DELETE_BROADCAST_DISTRIBUTION_TABLE = 0x04,
+            BVLC_DISTRIBUTE_BROADCAST_TO_NETWORK = 0x05,
+            BVLC_REGISTER_FOREIGN_DEVICE = 0x06,
+            BVLC_READ_FOREIGN_DEVICE_TABLE = 0x07,
+            BVLC_READ_FOREIGN_DEVICE_TABLE_ACK = 0x08,
+            BVLC_DELETE_FOREIGN_DEVICE_TABLE_ENTRY = 0x09,
+            BVLC_ORIGINAL_UNICAST_NPDU = 0x13,
+            BVLC_ORIGINAL_BROADCAST_NPDU = 0x14,
+            BVLC_FORWARDED_NPDU = 0x15,
+            MAX_BVLC_FUNCTION = 0x16
         }
 
         public enum BACNET_BVLC_RESULT

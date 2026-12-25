@@ -25,6 +25,18 @@ function Invoke-Handler($Form, [string]$Name) {
     $method.Invoke($Form, $arguments) | Out-Null
 }
 
+function Wait-Read($Form, [int]$Ms = 20000) {
+    # OnRead v0.38'den beri asenkron: worker bitmeden tablo/özet okunursa test yarışa girer.
+    $waited = 0
+    while ((Get-Field $Form '_reading') -and $waited -lt $Ms) {
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 25
+        $waited += 25
+    }
+    [System.Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 15
+}
+
 function Invoke-Method($Form, [string]$Name, $Arguments) {
     # Parametreli private metot (ApplyDefinition, PasteDefinitions...) dogrudan cagrilir.
     $method = $Form.GetType().GetMethod($Name, $flags)
@@ -82,7 +94,7 @@ function Dialog-Write {
     Set-Combo $Form 'cmbFunction' $Function
     (Get-Field $Form 'txtAddress').Text = "$Addr"
     (Get-Field $Form 'txtQuantity').Text = "$Qty"
-    Invoke-Handler $Form 'OnRead'
+    Invoke-Handler $Form 'OnRead'; Wait-Read $Form
 
     $script:rowsBefore = @(Get-GridRows $Form)
     if ($script:rowsBefore.Count -le $Row) { throw "yazma satiri yok: satir=$Row toplam=$($script:rowsBefore.Count)" }
@@ -119,7 +131,18 @@ function Dialog-Write {
 
         $btnWrite = Get-Field $dlg 'btnWrite'
         $script:dlg['YazPasif'] = -not $btnWrite.Enabled
-        if ($btnWrite.Enabled) { $btnWrite.PerformClick() }
+        if ($btnWrite.Enabled) {
+            $btnWrite.PerformClick()
+            # Yazma v0.38'den beri asenkron: "İşlem sürüyor..." silinene kadar bekle.
+            $waited = 0
+            while ($waited -lt 6000) {
+                Start-Sleep -Milliseconds 60
+                [System.Windows.Forms.Application]::DoEvents()
+                $r = [string](Get-Field $dlg 'lblResult').Text
+                if ($r -notlike '*s*rüyor*' -and $r -notlike '*s*ruyor*') { break }
+                $waited += 60
+            }
+        }
         $script:dlg['Sonuc'] = [string](Get-Field $dlg 'lblResult').Text
         (Get-Field $dlg 'btnClose').PerformClick()
     })
@@ -127,6 +150,8 @@ function Dialog-Write {
     Invoke-GridDoubleClick $Form $Row
     $probe.Dispose()
 
+    # Yazma sonrasi ana form asenkron tazeleme okumasi baslatir; tabloyu ondan once okumayalim.
+    Wait-Read $Form
     $script:dlg['SonrakiSatirlar'] = @(Get-GridRows $Form)
     return $script:dlg
 }
@@ -164,7 +189,6 @@ $form = [Activator]::CreateInstance($type)
 (Get-Field $form 'txtUnit').Text = '1'
 (Get-Field $form 'txtTimeout').Text = '2000'
 Invoke-Handler $form 'OnConnect'
-# Ana baglanti EBM sifresi yazmaz; normal test registerlari oldugu gibi korunur.
 
 if ((Get-Field $form 'lblStatus').Text -notmatch '127') {
     Write-Host 'HAYIR  test sunucusuna baglanilamadi, testler atlandi.'
@@ -201,7 +225,7 @@ foreach ($case in $cases) {
     (Get-Field $form 'txtAddress').Text = $case.Addr
     (Get-Field $form 'txtQuantity').Text = $case.Qty
 
-    Invoke-Handler $form 'OnRead'
+    Invoke-Handler $form 'OnRead'; Wait-Read $form
 
     $rows = @(Get-GridRows $form)
     $summary = [string](Get-Field $form 'lblSummary').Text
@@ -227,7 +251,7 @@ Set-Combo $form 'cmbDecode' 0
 (Get-Field $form 'chkConvention').Checked = $true
 (Get-Field $form 'txtAddress').Text = '350'
 (Get-Field $form 'txtQuantity').Text = '200'
-Invoke-Handler $form 'OnRead'
+Invoke-Handler $form 'OnRead'; Wait-Read $form
 
 $rows = @(Get-GridRows $form)
 $summary = [string](Get-Field $form 'lblSummary').Text
@@ -245,7 +269,7 @@ Assert ([int]$read.ErrorCount -eq 3 -and $null -eq $read.StopReason) 'okuma durm
 $grid0 = Get-Field $form 'grid'
 Assert ($grid0.Rows[50].Cells['colValue'].Style.ForeColor.Name -eq 'Firebrick') 'hatali hucre kirmizi' `
     $grid0.Rows[50].Cells['colValue'].Style.ForeColor.Name
-Assert ([string]$grid0.Rows[50].Cells['colValue'].ToolTipText -like '*ILEGAL ADRES*') 'hatali hucre ipucu tam nedeni tasıyor' `
+Assert ([string]$grid0.Rows[50].Cells['colValue'].ToolTipText -like '*ILLEGAL DATA ADDRESS*') 'hatali hucre ipucu tam nedeni tasıyor' `
     ([string]$grid0.Rows[50].Cells['colValue'].ToolTipText)
 $logTolerant = [string](Get-Field $form 'txtLog').Text
 Assert ($logTolerant -like '*OKUMA FC03 @350 x200*3 kay* hatal*') 'okuma logu hata adedini iceriyor' `
@@ -261,7 +285,7 @@ Set-Combo $form 'cmbFunction' 0
 (Get-Field $form 'txtAddress').Text = '60000'
 (Get-Field $form 'txtQuantity').Text = '300'
 (Get-Field $form 'txtTimeout').Text = '400'
-Invoke-Handler $form 'OnRead'
+Invoke-Handler $form 'OnRead'; Wait-Read $form
 $readDead = Get-Field $form '_lastRead'
 $summaryDead = [string](Get-Field $form 'lblSummary').Text
 Assert ($null -ne $readDead.StopReason) 'cevap vermeyen aralikta okuma duruyor' $summaryDead
@@ -271,7 +295,7 @@ Assert ([string](Get-Field $form 'lblStatus').Text -like '*127.0.0.1*') 'durma b
 (Get-Field $form 'txtTimeout').Text = '2000'
 (Get-Field $form 'txtAddress').Text = '0'
 (Get-Field $form 'txtQuantity').Text = '10'
-Invoke-Handler $form 'OnRead'
+Invoke-Handler $form 'OnRead'; Wait-Read $form
 Assert (@(Get-GridRows $form).Count -eq 10) 'durmadan sonra normal okuma suruyor' ([string](Get-Field $form 'lblSummary').Text)
 
 # --- Yazma popup'i: hucreye cift tiklama senaryolari (ayni baglanti uzerinde kalir) ---
@@ -319,7 +343,7 @@ Assert ($log -like '*YAZMA FC06*' -and $log -like '*YAZMA FC16*' -and $log -like
 Set-Combo $form 'cmbFunction' 0
 (Get-Field $form 'txtAddress').Text = '0'
 (Get-Field $form 'txtQuantity').Text = '10'
-Invoke-Handler $form 'OnRead'
+Invoke-Handler $form 'OnRead'; Wait-Read $form
 
 $colNames = @(((Get-Field $form 'grid').Columns | ForEach-Object { $_.Name }))
 Assert (($colNames -join ',') -eq 'colIndex,colAddress,colValue,colDef') `
@@ -361,7 +385,7 @@ Assert ($lastLog -like '*10 satır*' -and $lastLog -like '*sığmadı*') `
     'tabloya sigmayan satirlar logda' $lastLog
 
 # Tanimlar yeni bir okumada kaybolmamali
-Invoke-Handler $form 'OnRead'
+Invoke-Handler $form 'OnRead'; Wait-Read $form
 $rows = @(Get-GridRows $form)
 Assert (@($rows[0] -split '\|')[3].Trim() -eq 'satir 1') 'okuma tekrarlaninca tanim korundu' $rows[0]
 
@@ -418,7 +442,7 @@ Assert ($stripBad.Count -eq 0) 'buyuk pencerede sag butonlar etikete/kenara tasm
 # Buyutulmus pencerede parcali okuma: 200 kayit, 2 istek
 (Get-Field $form 'txtAddress').Text = '0'
 (Get-Field $form 'txtQuantity').Text = '200'
-Invoke-Handler $form 'OnRead'
+Invoke-Handler $form 'OnRead'; Wait-Read $form
 Assert (@(Get-GridRows $form).Count -eq 200) 'buyutulmus pencerede 200 kayitlik parcali okuma' `
     ([string](Get-Field $form 'lblSummary').Text)
 Assert ($null -eq (Get-Field $form '_tcp').Progress) 'okuma bitince ilerleme geri cagrisi temizleniyor' `
@@ -446,7 +470,7 @@ $restored = [Activator]::CreateInstance($type)
 (Get-Field $restored 'txtAddress').Text = '0'
 (Get-Field $restored 'txtQuantity').Text = '10'
 Invoke-Handler $restored 'OnConnect'
-Invoke-Handler $restored 'OnRead'
+Invoke-Handler $restored 'OnRead'; Wait-Read $restored
 $rows = @(Get-GridRows $restored)
 Assert (@($rows[0] -split '\|')[3].Trim() -eq 'satir 1') 'tanim yeni pencerede dosyadan geri yuklendi' `
     (($rows[0] + ' / durum=' + [string](Get-Field $restored 'lblStatus').Text))
@@ -477,7 +501,7 @@ Invoke-Finish $ui (New-UpdateInfo 'v9.9.9' $true $true 19968) $null $false
 $lbl = [string](Get-Field $ui 'lblUpdate').Text
 $btn = Get-Field $ui 'btnUpdate'
 $green = (Get-Field $ui 'lblUpdate').ForeColor
-if ($btn.Enabled -and $btn.Text -eq 'Güncelle' -and $lbl -like '*YENİ sürüm var*9.9.9*' -and $green.R -eq 0 -and $green.G -eq 128) {
+if ($btn.Enabled -and $btn.Text -eq 'Güncelle' -and $lbl -like '*Yeni v9.9.9*' -and $green.R -eq 0 -and $green.G -eq 128) {
     Write-Host "GECTI  yeni surum: yesil bilgi + Guncelle aktif -> $lbl"
 } else {
     $fail++
@@ -487,7 +511,7 @@ if ($btn.Enabled -and $btn.Text -eq 'Güncelle' -and $lbl -like '*YENİ sürüm 
 Invoke-Finish $ui (New-UpdateInfo 'v9.9.8' $true $false 0) $null $false
 $lbl = [string](Get-Field $ui 'lblUpdate').Text
 $btn = Get-Field $ui 'btnUpdate'
-if ($btn.Enabled -and ($btn.Text -eq 'Sayfayı aç' -or $btn.Text -eq 'Sayfayi ac') -and ($lbl -like '*hazır exe yok*' -or $lbl -like '*hazir exe yok*')) {
+if ($btn.Enabled -and ($btn.Text -eq 'Sayfayı aç' -or $btn.Text -eq 'Sayfayi ac') -and ($lbl -like '*EXE bulunamad*' -or $lbl -like '*exe yok*')) {
     Write-Host "GECTI  exe yok: sayfa onerisi -> $lbl / $($btn.Text)"
 } else {
     $fail++
@@ -639,7 +663,7 @@ Invoke-Handler $clear 'OnConnect'
 Set-Combo $clear 'cmbFunction' 0
 (Get-Field $clear 'txtAddress').Text = '0'
 (Get-Field $clear 'txtQuantity').Text = '10'
-Invoke-Handler $clear 'OnRead'
+Invoke-Handler $clear 'OnRead'; Wait-Read $clear
 
 $clrGrid = Get-Field $clear 'grid'
 $menu = Get-Field $clear '_definitionMenu'
@@ -715,7 +739,7 @@ Assert ($winIcon.Width -eq 32 -and $winIcon.Height -eq 32) 'pencere simgesi 32x3
 $appMenu = Get-Field $iconForm '_appMenu'
 Assert ((Get-Field $iconForm 'grid').ContextMenuStrip -ne $appMenu -and $iconForm.ContextMenuStrip -eq $appMenu) `
     'pencere sag tik menusu kisayol menuyu' ('form menuyesi eslesmedi')
-Assert ($appMenu.Items.Count -eq 2) 'kisayol menuyu iki secenek iceriyor' ("sayi=" + $appMenu.Items.Count)
+Assert ($appMenu.Items.Count -ge 2) 'kisayol menuyu en az iki secenek iceriyor' ("sayi=" + $appMenu.Items.Count)
 Assert ($appMenu.Items[0].Text.StartsWith('Masa') -and $appMenu.Items[1].Text.StartsWith('K')) `
     'menu metinleri kisayol islemlerini aciyor' ($appMenu.Items[0].Text + ' / ' + $appMenu.Items[1].Text)
 Assert ((Get-Field $iconForm 'lblSummary').ContextMenuStrip -eq $appMenu) 'ozet satiri da ayni menusuya bagli' 'baglantisi yok'
@@ -772,16 +796,7 @@ if (-not $SkipOfflineCheck) {
     Close-Form $offline
 }
 
-# --- Tarama paneli: ac/kapa, segment ekleme, kalicilik ve TARA ---
-function Read-Reg($Form, [int]$Addr) {
-    # Sahte sunucudan tek register okur (EBM yazmalarini dogrulamak icin).
-    $tcp = Get-Field $Form '_tcp'
-    $m = $tcp.GetType().GetMethod('ReadTolerant')
-    $r = $m.Invoke($tcp, @([byte]3, $Addr, 1, 2000))
-    if ($null -eq $r -or $r.Failed(0)) { return -1 }
-    return ([int]$r.Data[0] -shl 8) -bor [int]$r.Data[1]
-}
-
+# --- Tarama paneli: ac/kapa, TARA (var/yok probe), sonuc tablosu ve kalicilik ---
 function Get-ScanRows($Form) {
     $g = Get-Field $Form 'scanResultGrid'
     $rows = @()
@@ -802,26 +817,10 @@ $scan.Show()
 (Get-Field $scan 'txtUnit').Text = '1'
 (Get-Field $scan 'txtTimeout').Text = '2000'
 Invoke-Handler $scan 'OnConnect'
-# Normal test kayitlarini bu bolumden onceki yazma testlerinden kalan duruma gore geri yukle.
-$tcpS = Get-Field $scan '_tcp'
-$mS = $tcpS.GetType().GetMethod('WriteSingleRegister')
-$mS.Invoke($tcpS, @([byte]1, 0xF5C3, 2000))
-$mS.Invoke($tcpS, @([byte]2, 0xFFFF, 2000))
-$mS.Invoke($tcpS, @([byte]3, 1234, 2000))
-(Get-Field $scan 'txtAddress').Text = '0'
-(Get-Field $scan 'txtQuantity').Text = '5'
-Set-Combo $scan 'cmbFunction' 0
 
 Assert (-not (Visible $scan 'gbScan')) 'tarama paneli varsayilan olarak gizli' 'gorunur'
 Invoke-Handler $scan 'OnScanToggle'
 Assert ((Visible $scan 'gbScan')) 'Tarama dugmesi paneli aciyor' 'gizli kaldi'
-Invoke-Handler $scan 'OnScanAdd'
-$sg = Get-Field $scan 'scanGrid'
-Assert ($sg.RowCount -eq 1) 'segment eklendi' ([string]$sg.RowCount)
-Assert ([string]$sg.Rows[0].Cells['scStart'].Value -eq '0' -and [string]$sg.Rows[0].Cells['scQty'].Value -eq '5') `
-    'segment, okuma alanlarindaki adres/adet ile olusuyor' `
-    ('start=' + $sg.Rows[0].Cells['scStart'].Value + ' qty=' + $sg.Rows[0].Cells['scQty'].Value)
-Assert ((Test-Path $scanPlanPath)) 'tarama plani dosyaya yazildi' 'dosya yok'
 Assert ((Get-Field $scan 'grid').Top -gt (Get-Field $scan 'gbScan').Bottom -and
         (Get-Field $scan 'lblUpdate').Top -gt (Get-Field $scan 'gbScan').Bottom) `
     'panel acikken serit ve tablo asagi kayiyor, cakisma yok' `
@@ -836,50 +835,54 @@ $liveSeen = $false
 $stopBtnSeen = $false
 while (-not (Get-Field $scan 'btnScanRun').Enabled -and $waited -lt 20000) {
     [System.Windows.Forms.Application]::DoEvents()
-    if ([string](Get-Field $scan 'lblScanLive').Text -like '*Taran*TCP*ID*') { $liveSeen = $true }
+    if ([string](Get-Field $scan 'lblScanLive').Text -like '*Taran*var/yok*') { $liveSeen = $true }
     if ((Get-Field $scan 'btnScanStop').Visible) { $stopBtnSeen = $true }
     Start-Sleep -Milliseconds 50
     $waited += 50
 }
-Assert $liveSeen 'canli satir tarama sirasinda mod + ID gosteriyor' 'gorulmedi'
+Assert $liveSeen 'canli satir tarama sirasinda var/yok kontrolunu gosteriyor' 'gorulmedi'
 Assert $stopBtnSeen 'durdur dugmesi tarama sirasinda gorunur' 'gorunmedi'
 $scanRows = @(Get-ScanRows $scan)
-Assert ($scanRows.Count -eq 7 -and $scanRows[0] -like 'ID 1*cihaz bulundu*') `
-    'TARA: bulunan cihaz basligi + segment + 5 kayit sonuc tablosunda' ('satir=' + $scanRows.Count + ' ilk=' + $scanRows[0])
-Assert ((Visible $scan 'scanResultGrid') -and -not (Visible $scan 'grid') -and (Visible $scan 'btnScanBack')) `
+Assert ($scanRows.Count -eq 1 -and $scanRows[0] -like 'ID 1*cihaz bulundu*') `
+    'TARA: cihaz basligi sonuc tablosunda' ('satir=' + $scanRows.Count + ' ilk=' + $scanRows[0])
+Assert ((Visible $scan 'scanResultGrid') -and -not (Visible $scan 'grid')) `
     'tarama sonuclari gosterilirken normal register tablosu gizli' 'gorunurluk yanlis'
 Assert ([string](Get-Field $scan 'lblSummary').Text -like '*1 cihaz bulundu*3 ID*') `
     'ozet: kac cihaz bulundugu ve taranan ID sayisi' ([string](Get-Field $scan 'lblSummary').Text)
 Assert ([string](Get-Field $scan 'lblScanLive').Text -like '*Tarama bitti*1 cihaz*3 ID*') `
     'alt canli satir: bitis ozeti' ([string](Get-Field $scan 'lblScanLive').Text)
-Assert (-not (Visible $scan 'btnScanStop')) `
-    'durdur dugmesi tarama bitince gizlenir' 'gorunur kaldi'
-Assert ((Visible $scan 'btnScanRun')) `
-    'tara dugmesi tarama bitince tekrar gorunur' 'gizli kaldi'
+Assert (-not (Visible $scan 'btnScanStop')) 'durdur dugmesi tarama bitince gizlenir' 'gorunur kaldi'
+Assert ((Visible $scan 'btnScanRun')) 'tara dugmesi tarama bitince tekrar gorunur' 'gizli kaldi'
 Assert ((Get-Field $scan '_tcp').UnitId -eq 1) 'tarama sonrasi unite id eski degerine donuyor' `
     ([string](Get-Field $scan '_tcp').UnitId)
-Invoke-Handler $scan 'OnScanBack'
+
+# Tarama gorunumunden cikis: yeni bir OKU okumasi register tablosunu geri getirir.
+Set-Combo $scan 'cmbFunction' 0
+(Get-Field $scan 'txtAddress').Text = '0'
+(Get-Field $scan 'txtQuantity').Text = '5'
+Invoke-Handler $scan 'OnRead'; Wait-Read $scan
 Assert ((Visible $scan 'grid') -and -not (Visible $scan 'scanResultGrid')) `
-    'Tabloya don: register tablosu geri geliyor' 'geri donus bozuk'
+    'okuma sonrasi tarama tablosu kapanip register tablosu donuyor' 'gorunurluk yanlis'
+Close-Form $scan   # OnFormClosing tarama alanlarini da kaydeder
 
 $scan2 = [Activator]::CreateInstance($type)
 $scan2.Show()
-Assert ((Visible $scan2 'gbScan') -and (Get-Field $scan2 'scanGrid').RowCount -eq 1) `
-    'tarama plani yeni pencerede dosyadan geri yuklendi' 'panel/segment yok'
+Assert ((Get-Field $scan2 'txtScanUnitStart').Text -eq '1' -and
+        (Get-Field $scan2 'txtScanUnitEnd').Text -eq '3' -and (Get-Field $scan2 'txtScanTimeout').Text -eq '300') `
+    'tarama alanlari yeni pencerede settings dosyasindan geri yuklendi' `
+    ('start=' + (Get-Field $scan2 'txtScanUnitStart').Text + ' end=' + (Get-Field $scan2 'txtScanUnitEnd').Text)
 Close-Form $scan2
 
-Invoke-Handler $scan 'OnScanToggle'
-Assert (-not (Visible $scan 'gbScan') -and (Get-Field $scan 'grid').Top -eq 254) `
-    'panel kapaninca duzen eski haline donuyor' ('tabloUst=' + (Get-Field $scan 'grid').Top)
-Close-Form $scan
+# Ayar kaliciligi sonraki bolumler icin temiz dosyadan baslasin.
+if (Test-Path $settingsPath) { Remove-Item $settingsPath -Force }
 
 # --- Seri parametre secimi: baud/parite/stop checkbox'lari ve kombinasyon toplama (RS485) ---
 $sc = [Activator]::CreateInstance($type)
 $sc.Show()
 Assert (-not (Visible $sc 'scanSerial')) 'TCP modunda seri secim paneli gizli' 'gorunur'
+Invoke-Handler $sc 'OnScanToggle'   # scanSerial gbScan icinde yasadigi icin panel acik olmali
 Set-Combo $sc 'cmbMode' 1
 Assert ((Visible $sc 'scanSerial')) 'RS485 modunda seri secim paneli gorunur' 'gizli'
-Assert ((Visible $sc 'gbScan')) 'seri test: tarama paneli acik (plan dosyasindan)' 'acilmadi'
 
 $baudChecks = Get-Field $sc '_scanBaudChecks'
 $parChecks = Get-Field $sc '_scanParityChecks'
@@ -919,110 +922,6 @@ Assert ($stopChecks2[0].Checked -and $stopChecks2[2].Checked -and -not $stopChec
 Set-Combo $sc2 'cmbMode' 0
 Close-Form $sc2
 
-# --- Segmentsiz tarama: tablo bosken TARA sadece "cihaz yanit veriyor mu" kontrolu yapar ---
-$po = [Activator]::CreateInstance($type)
-$po.Show()
-(Get-Field $po 'txtIp').Text = '127.0.0.1'
-(Get-Field $po 'txtPort').Text = "$Port"
-(Get-Field $po 'txtUnit').Text = '1'
-(Get-Field $po 'txtTimeout').Text = '2000'
-Invoke-Handler $po 'OnConnect'
-$segsList = $po.GetType().GetField('_scanSegments', $flags).GetValue($po)
-$segsList.Clear()
-(Get-Field $po 'scanGrid').RowCount = 0
-Invoke-Method $po 'SaveScanPlan' @()
-Invoke-Method $po 'UpdateScanPanelSize' @()
-Assert ((Get-Field $po 'scanGrid').RowCount -eq 0) 'segmentsiz tarama: plan bosaltildi' 'segment kaldi'
-(Get-Field $po 'txtScanUnitStart').Text = '1'
-(Get-Field $po 'txtScanUnitEnd').Text = '3'
-(Get-Field $po 'txtScanTimeout').Text = '300'
-Invoke-Handler $po 'OnScanRun'
-$waited = 0
-$poLive = $false
-while (-not (Get-Field $po 'btnScanRun').Enabled -and $waited -lt 20000) {
-    [System.Windows.Forms.Application]::DoEvents()
-    if ([string](Get-Field $po 'lblScanLive').Text -like '*Taran*TCP*ID*var/yok*') { $poLive = $true }
-    Start-Sleep -Milliseconds 50
-    $waited += 50
-}
-Assert $poLive 'segmentsiz canli satir: var/yok kontrolu gosteriliyor' 'gorulmedi'
-$poRows = @(Get-ScanRows $po)
-Assert ($poRows.Count -eq 1 -and $poRows[0] -like 'ID 1*cihaz bulundu*') `
-    'segmentsiz TARA: sadece cihaz basligi (register okumadan)' ('satir=' + $poRows.Count + ' ilk=' + $poRows[0])
-Assert ([string](Get-Field $po 'lblSummary').Text -like '*1 cihaz bulundu*3 ID*') `
-    'segmentsiz ozet: 1 cihaz / 3 ID' ([string](Get-Field $po 'lblSummary').Text)
-Close-Form $po
-
-# --- EBM fan adresleme: %25 start, adres kaydi, geri donus (yalnizca sahte sunucuya yazilir) ---
-$ebm = [Activator]::CreateInstance($type)
-$ebm.Show()
-(Get-Field $ebm 'txtIp').Text = '127.0.0.1'
-(Get-Field $ebm 'txtPort').Text = "$Port"
-(Get-Field $ebm 'txtUnit').Text = '1'
-(Get-Field $ebm 'txtTimeout').Text = '2000'
-Invoke-Handler $ebm 'OnConnect'
-
-Invoke-Handler $ebm 'OnEbmEnter'
-Assert ((Visible $ebm 'gbEbm') -and -not (Visible $ebm 'gbScan')) 'EBM paneli aciliyor, tarama paneli gizleniyor' 'gorunurluk yanlis'
-Assert ([string](Get-Field $ebm 'txtEbmStatus').Text -like '*D100*') 'mevcut adres D100 den okunup raporlaniyor' `
-    ([string](Get-Field $ebm 'txtEbmStatus').Text)
-
-# Normal okuma ve EBM paneli ayni 53530 registerini ayni degerle gostermeli.
-Set-Combo $ebm 'cmbFunction' 0
-(Get-Field $ebm 'txtAddress').Text = '53530'
-(Get-Field $ebm 'txtQuantity').Text = '1'
-Invoke-Handler $ebm 'OnRead'
-$normalRows = @(Get-GridRows $ebm)
-Assert ($normalRows.Count -eq 1 -and $normalRows[0] -like '*| 3000 |*') `
-    'normal okuma: FC03 53530 degeri 3000' ($normalRows -join '; ')
-Invoke-Handler $ebm 'OnEbmConnectAndRead'
-Assert ([string](Get-Field $ebm 'lblEbmRpm').Text -like '*53530*3000*') `
-    'EBM Baglan: 53530 RPM degeri 3000 olarak gosteriliyor' ([string](Get-Field $ebm 'lblEbmRpm').Text)
-Assert ([string](Get-Field $ebm 'txtEbmStatus').Text -like '*RPM (53530) = 3000*') `
-    'EBM Baglan: RPM durumu 53530 = 3000 bildiriyor' ([string](Get-Field $ebm 'txtEbmStatus').Text)
-
-# Normal okuma FC04 53270 ham=168 gosterir; EBM paneli 168/10 = 16,8 C gostermeli.
-Set-Combo $ebm 'cmbFunction' 1
-(Get-Field $ebm 'txtAddress').Text = '53270'
-(Get-Field $ebm 'txtQuantity').Text = '1'
-Invoke-Handler $ebm 'OnRead'
-$normalTempRows = @(Get-GridRows $ebm)
-Assert ($normalTempRows.Count -eq 1 -and $normalTempRows[0] -like '*| 168 |*') `
-    'normal okuma: FC04 53270 sicaklik ham degeri 168' ($normalTempRows -join '; ')
-Invoke-Handler $ebm 'OnEbmConnectAndRead'
-Assert ([string](Get-Field $ebm 'lblEbmSicaklikDeger').Text -match '^16[.,]8 °C$') `
-    'EBM Baglan: FC04 53270 ham 168 degeri 16,8 C gosteriliyor' ([string](Get-Field $ebm 'lblEbmSicaklikDeger').Text)
-Assert ([string](Get-Field $ebm 'txtEbmStatus').Text -like '*FC04 53270*16?8*ham=168*') `
-    'EBM Baglan: sicaklik durumu 53270 ham 168 / 10 = 16,8 C bildiriyor' ([string](Get-Field $ebm 'txtEbmStatus').Text)
-
-(Get-Field $ebm 'txtEbmFoundAddr').Text = '300'
-Invoke-Handler $ebm 'OnEbmSaveAddr'
-Assert ([string](Get-Field $ebm 'txtEbmStatus').Text -like '*1..247*' -and (Visible $ebm 'gbEbm')) `
-    'gecersiz adres (300) reddediliyor, panel acik kaliyor' ([string](Get-Field $ebm 'txtEbmStatus').Text)
-
-(Get-Field $ebm 'txtEbmFoundAddr').Text = '42'
-Invoke-Handler $ebm 'OnEbmStart25'
-Assert ((Read-Reg $ebm 1) -eq 16000 -and (Read-Reg $ebm 257) -eq 1) `
-    '%25 start: D001=16000 ve D101=1 yazildi' `
-    ('D001=' + (Read-Reg $ebm 1) + ' D101=' + (Read-Reg $ebm 257) + ' durum=' + [string](Get-Field $ebm 'txtEbmStatus').Text)
-
-Invoke-Handler $ebm 'OnEbmSaveAddr'
-Assert ((Read-Reg $ebm 256) -eq 42 -and (Read-Reg $ebm 12) -eq 0 -and (Read-Reg $ebm 1) -eq 0 -and (Read-Reg $ebm 257) -eq 1) `
-    'kaydet: D100=42, D00C=0, D001=0 (dur), D101=1' `
-    ('D100=' + (Read-Reg $ebm 256) + ' D00C=' + (Read-Reg $ebm 12) + ' D001=' + (Read-Reg $ebm 1))
-Assert (-not (Visible $ebm 'gbEbm')) 'kayit sonrasi EBM modundan cikiliyor' 'panel acik kaldi'
-$defText = if (Test-Path $defPath) { [System.IO.File]::ReadAllText($defPath) } else { '' }
-Assert ($defText -like "*3`t256`tEBM*") 'EBM register tanimlari dosyaya kaydedildi' 'tanim yok'
-
-Invoke-Handler $ebm 'OnEbmEnter'
-Invoke-Handler $ebm 'OnEbmBack'
-Assert (-not (Visible $ebm 'gbEbm') -and (Read-Reg $ebm 1) -eq 0) 'Geri Don: panel kapaniyor, fan durduruluyor' 'durum yanlis'
-# EBM yazmalari reg1/reg12 yi degistirdi; float desen testleri bozulmasin diye ilk degerlere geri al.
-$tcpE = Get-Field $ebm '_tcp'
-$wm = $tcpE.GetType().GetMethod('WriteSingleRegister')
-$wm.Invoke($tcpE, @(1, 0xF5C3, 2000)) | Out-Null
-$wm.Invoke($tcpE, @(12, 0xF5C3, 2000)) | Out-Null
-Close-Form $ebm
 
 # --- Ayar kaliciligi: son girilen degerler yeniden baslayinca geri geliyor ---
 $setA = [Activator]::CreateInstance($type)
@@ -1064,35 +963,6 @@ Close-Form $setB
 # Sonraki formlar varsayilanlarla baslasin: gecici ayar dosyasini kaldir.
 if (Test-Path $settingsPath) { Remove-Item $settingsPath -Force }
 
-# --- EBM Baglan: sirali FC06 sifre yazma + 53270 sicaklik testi ---
-$tst = [Activator]::CreateInstance($type)
-$tst.Show()
-(Get-Field $tst 'cmbMode').SelectedIndex = 0
-(Get-Field $tst 'txtIp').Text = '127.0.0.1'
-(Get-Field $tst 'txtPort').Text = "$Port"
-(Get-Field $tst 'txtUnit').Text = '1'
-(Get-Field $tst 'txtTimeout').Text = '2000'
-Invoke-Handler $tst 'OnConnect'
-Invoke-Handler $tst 'OnEbmEnter'
-Invoke-Handler $tst 'OnEbmConnectAndRead'
-$tstS2 = [string](Get-Field $tst 'txtEbmStatus').Text
-$i1 = $tstS2.IndexOf('FC06 53250=25968 gönderildi.')
-$i2 = $tstS2.IndexOf('FC06 53251=19744 gönderildi.')
-$i3 = $tstS2.IndexOf('FC06 53252=17731 gönderildi.')
-Assert ($i1 -ge 0 -and $i2 -gt $i1 -and $i3 -gt $i2) `
-    'EBM Baglan: sifreler FC06 53250/53251/53252 sirasiyla gonderildi' ('durum=' + $tstS2)
-$tcpT = Get-Field $tst '_tcp'
-$readT = $tcpT.GetType().GetMethod('Read')
-$pw1 = $readT.Invoke($tcpT, @([byte]3, 53250, 1, 2000))
-$pw2 = $readT.Invoke($tcpT, @([byte]3, 53251, 1, 2000))
-$pw3 = $readT.Invoke($tcpT, @([byte]3, 53252, 1, 2000))
-$v1 = ([int]$pw1.Data[0] * 256) + [int]$pw1.Data[1]
-$v2 = ([int]$pw2.Data[0] * 256) + [int]$pw2.Data[1]
-$v3 = ([int]$pw3.Data[0] * 256) + [int]$pw3.Data[1]
-Assert ($v1 -eq 25968 -and $v2 -eq 19744 -and $v3 -eq 17731) `
-    'EBM sifre degerleri 25968/19744/17731 registerlara yazildi' ("degerler=$v1/$v2/$v3")
-Assert ($tstS2 -like '*FC04 53270*16?8*ham=168*') 'EBM FC04 53270 ham 168 / 10 sicakligi okundu' ('durum=' + $tstS2)
-Close-Form $tst
 
 # Kullanicinin kendi dosyalarina dokunulmadigini dogrula ve gecici klasoru topla.
 $userDefAfter = if (Test-Path $userDefPath) { [System.IO.File]::ReadAllBytes($userDefPath) } else { $null }

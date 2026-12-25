@@ -85,7 +85,9 @@ namespace ModbusScan.BACnet.NPDU
             {
                 res[5] = (byte)(res[5] | (1 << 2));
             }
-            if (Destination != null)
+            // Network number 0 means "directly connected": the standard omits DNET/SNET
+            // from the NPDU then, and devices drop frames that advertise bogus routing.
+            if (Destination != null && !IsLocalNetwork(Destination.Network))
             {
                 res[5] = (byte)(res[5] | (1 << 5));
                 res.Add(Destination.Network[0]);
@@ -94,7 +96,7 @@ namespace ModbusScan.BACnet.NPDU
                 for (int i = 0; i < Destination.AddressLength; i ++ )
                     res.Add(Destination.Address[i]);
 
-                    if (Source != null)
+                    if (Source != null && !IsLocalNetwork(Source.Network))
                     {
                         res[5] = (byte)(res[5] | (1 << 3));
                         res.Add(Source.Network[0]);
@@ -105,17 +107,13 @@ namespace ModbusScan.BACnet.NPDU
                     }
                 res.Add(Destination.HopCount);
             }
-            if (Source != null)
-            {
-                res[5] = (byte)(res[5] | (1 << 3));
-                res.Add(Source.Network[0]);
-                res.Add(Source.Network[1]);
-                res.Add(Source.AddressLength);
-                for (int i = 0; i < Source.AddressLength; i++)
-                    res.Add(Source.Address[i]);
-            }
 
             return res.ToArray();
+        }
+
+        private static bool IsLocalNetwork(byte[] network)
+        {
+            return network == null || (network.Length >= 2 && network[0] == 0 && network[1] == 0);
         }
     }
 }

@@ -59,14 +59,14 @@ namespace ModbusScan.BACnet.Services.Confirmed
         {
             ArrayList res = new ArrayList();
 
-            res.Add((byte)((byte)BacNetEnums.BACNET_PDU_TYPE.PDU_TYPE_CONFIRMED_SERVICE_REQUEST | (1 << 1)));
-            res.Add((byte)84);
+            res.Add((byte)((byte)BacNetEnums.BACNET_PDU_TYPE.PDU_TYPE_CONFIRMED_SERVICE_REQUEST));
+            res.Add((byte)5);
 
             res.Add((byte)InvokeId);
             res.Add((byte)BacNetEnums.BACNET_CONFIRMED_SERVICE.SERVICE_CONFIRMED_READ_PROPERTY);
 
             //Object ID
-            BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 0 };
+            BacNetTag objectTag = new BacNetTag { Class = true, Length = 4, Number = 2 };
             res.AddRange(objectTag.GetBytes());
             res.AddRange(ObjectId.GetObjectBytes());
 
@@ -77,7 +77,7 @@ namespace ModbusScan.BACnet.Services.Confirmed
 
             if(ArrayIndex!=null)
             {
-                BacNetTag arrayIndexTag = new BacNetTag {Class = true, Length = (byte)ArrayIndex.GetLength(), Number = 2 };
+                BacNetTag arrayIndexTag = new BacNetTag {Class = true, Length = (byte)ArrayIndex.GetLength(), Number = 3 };
                 res.AddRange(arrayIndexTag.GetBytes());
                 res.AddRange(ArrayIndex.GetBytes());
             }
