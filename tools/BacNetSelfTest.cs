@@ -162,7 +162,7 @@ namespace ModbusScan
             Assert(remote.BacAddress.Address != null && remote.BacAddress.Address.Length == 6 &&
                    remote.BacAddress.Address[0] == 192 && remote.BacAddress.Address[1] == 168 &&
                    remote.BacAddress.Address[2] == 10 && remote.BacAddress.Address[3] == 22 &&
-                   remote.BacAddress.Address[4] == 0xBB && remote.BacAddress.Address[5] == 0x41,
+                   remote.BacAddress.Address[4] == 0xBA && remote.BacAddress.Address[5] == 0xC1,
                 "Manuel BACnet MAC alanı IPv4 + UDP port big-endian biçiminde kuruluyor");
 
             bool rejected = false;

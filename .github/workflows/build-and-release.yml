@@ -142,5 +142,7 @@ jobs:
             Modbus TCP, RTU-over-TCP ve RS485/RTU baglantisi; FC01/02/03/04 okuma ve FC05/06/15/16/22/23 yazma desteklenir.
             Otomatik poll, TX/RX cerceve monitoru, TCP cihaz taramasi, coklu cihaz izleme, profil/CSV araclari,
             slave simulatoru, koyu tema + yuksek kontrast ve Ingilizce arayuz secenegi vardir.
-            BACnet/IP yerel alt agda Who-Is/I-Am kesfi, Object_List ve desteklenen property okuma/yazma akisini da icerir.
+            BACnet/IP yerel alt agda Who-Is/I-Am kesfi, Object_List ve desteklenen property okuma/yazma akisini icerir.
+            Manuel BACnet cihaz ekleme: hedef IPv4, UDP port ve 22-bit Device ID ile dogrudan endpoint tanimlama.
+            Uygulama basligi, updater karsilastirmasi ve EXE FileVersion build.bat surum numarasiyla eslestirilir.
             Ayrintilar, testler ve BACnet/IP sinirlari icin README.md.

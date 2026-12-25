@@ -396,6 +396,8 @@ namespace ModbusScan
             }, delegate(List<BacNetRemoteDeviceInfo> devices)
             {
                 _bindingDevices = true;
+                foreach (BacNetRemoteDeviceInfo device in devices)
+                    AddDiscoveredDevice(device);
                 _bindingDevices = false;
                 _status.Text = (_cancelRequested ? "Tarama durduruldu · " : "Tarama tamamlandı · ") +
                     devices.Count + " BACnet cihazı bulundu.";

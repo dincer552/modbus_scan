@@ -174,7 +174,7 @@ namespace ModbusScan
             Controls.Add(modeGroup);
 
             Label networkNote = new Label();
-            networkNote.Text = "Not: Yerel UDP portu bilgisayarınızda dinlenen porttur; uzak UDP portu hedef BACnet cihazının portudur.";
+            networkNote.Text = "Yerel UDP = dinleme portu · Uzak UDP = cihaz portu · Uzak alt ağlar için BBMD/Foreign Device gerekebilir.";
             networkNote.SetBounds(16, 362, 600, 18);
             networkNote.ForeColor = BacNetUiTheme.Muted;
             Controls.Add(networkNote);
