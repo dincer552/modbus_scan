@@ -2,17 +2,17 @@
 setlocal
 cd /d "%~dp0"
 
-set VERSION=0.38.3
+set VERSION=0.38.4
 
 rem Uygulama basligindaki ve updater'in karsilastirdigi assembly surumunu release surumuyle eslestir.
 findstr /C:"AssemblyVersion" src\Program.cs | find "%VERSION%" >nul
 if errorlevel 1 (
-  echo HATA: Program.cs AssemblyVersion, build surumuyle (%VERSION%) ayni olmali.
+  echo HATA: Program.cs AssemblyVersion build surumuyle ayni olmali. Beklenen: %VERSION%
   exit /b 1
 )
 findstr /C:"AssemblyFileVersion" src\Program.cs | find "%VERSION%" >nul
 if errorlevel 1 (
-  echo HATA: Program.cs AssemblyFileVersion, build surumuyle (%VERSION%) ayni olmali.
+  echo HATA: Program.cs AssemblyFileVersion build surumuyle ayni olmali. Beklenen: %VERSION%
   exit /b 1
 )
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
